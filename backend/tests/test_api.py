@@ -1,5 +1,6 @@
 import unittest
 import asyncio
+import ctypes
 import hashlib
 import io
 import json
@@ -8,14 +9,14 @@ import subprocess
 import zipfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from fastapi import BackgroundTasks, HTTPException
 from PIL import Image
 
 from fastapi.testclient import TestClient
 
-from backend.app.main import Artifact, JobRequest, _store_refined_model, app, create_job, jobs
+from backend.app.main import Artifact, JobRequest, JobState, _execute_job, _store_refined_model, app, create_job, download_model, downloads, jobs
 from backend.app import native, vulkan
 from backend import bootstrap
 from backend.workers import trellis2_fp8_worker
@@ -91,6 +92,50 @@ class ApiTests(unittest.TestCase):
             install.assert_called_once()
             self.assertEqual(len(list(model_root.iterdir())), 7)
 
+    def test_vulkan_multiview_download_reuses_geometry_and_adds_texture_models(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ("birefnet.gguf", "dinov3.gguf", "shape_dec.gguf", "shape_flow_512.gguf",
+                         "shape_flow_1024.gguf", "ss_dec.gguf", "ss_flow.gguf"):
+                (root / name).write_bytes(b"geometry")
+
+            def create_models(model_root, manifest):
+                for _, _, name in manifest:
+                    path = model_root / name
+                    if not path.exists():
+                        path.write_bytes(b"texture")
+
+            with patch.object(bootstrap, "install_vulkan_multiview_runtime") as install, \
+                 patch.object(native, "trellis_model_dir", return_value=root), \
+                 patch.object(bootstrap, "download_model_files", side_effect=create_models):
+                bootstrap.download_trellis_multiview()
+            install.assert_called_once()
+            self.assertEqual(len(list(root.iterdir())), 10)
+            self.assertEqual((root / "ss_flow.gguf").read_bytes(), b"geometry")
+            self.assertEqual((root / "tex_dec.gguf").read_bytes(), b"texture")
+
+    def test_vulkan_multiview_requires_every_texture_model(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch.object(native, "trellis_model_dir", return_value=root):
+                missing = {path.name for path in native.trellis_vulkan_multiview_missing_files()}
+            self.assertTrue({"tex_dec.gguf", "tex_flow_512.gguf", "tex_flow_1024.gguf"} <= missing)
+
+    def test_vulkan_multiview_download_uses_its_own_model_id(self):
+        readiness = {"trellis_cpp_ready": True, "trellis_vulkan_multiview_ready": False, "trellis_refiner_ready": False}
+        with TemporaryDirectory() as directory:
+            with patch("backend.app.main.DOWNLOADS_DIR", Path(directory)), \
+                 patch("backend.app.main._model_readiness", return_value=readiness), \
+                 patch("backend.app.main._gpu_info", return_value={"cuda": False, "vulkan": True}):
+                tasks = BackgroundTasks()
+                state = asyncio.run(download_model("trellis-cpp-multiview", tasks))
+        try:
+            self.assertEqual(state.status, "queued")
+            self.assertEqual(state.model, "trellis-cpp-multiview")
+            self.assertEqual(tasks.tasks[0].func.__name__, "_execute_download")
+        finally:
+            downloads.pop(state.id, None)
+
     def test_vulkan_runtime_install_and_existing_runtime(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
@@ -128,6 +173,32 @@ class ApiTests(unittest.TestCase):
                     bootstrap.install_vulkan_runtime()
             self.assertFalse(destination.exists())
 
+    def test_vulkan_multiview_runtime_install_is_separate_and_checksum_verified(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "release.zip"
+            with zipfile.ZipFile(source, "w") as archive:
+                for name in bootstrap.VULKAN_MULTIVIEW_FILES:
+                    archive.writestr(name, b"runtime")
+            digest = hashlib.sha256(source.read_bytes()).hexdigest()
+            destination = root / "multiview"
+            with patch.object(native, "trellis_vulkan_multiview_dir", return_value=destination), \
+                 patch.object(vulkan, "discover_gpu", return_value=("AMD Radeon RX 7700 XT", None)), \
+                 patch.object(bootstrap, "VULKAN_MULTIVIEW_SHA256", digest), \
+                 patch.object(bootstrap, "download_release", side_effect=lambda url, target: shutil.copyfile(source, target)) as download:
+                bootstrap.install_vulkan_multiview_runtime()
+                bootstrap.install_vulkan_multiview_runtime()
+            self.assertEqual({item.name for item in destination.iterdir()}, bootstrap.VULKAN_MULTIVIEW_FILES)
+            download.assert_called_once()
+
+            bad_destination = root / "bad-multiview"
+            with patch.object(native, "trellis_vulkan_multiview_dir", return_value=bad_destination), \
+                 patch.object(vulkan, "discover_gpu", return_value=("AMD Radeon RX 7700 XT", None)), \
+                 patch.object(bootstrap, "download_release", side_effect=lambda url, target: target.write_bytes(b"bad archive")):
+                with self.assertRaisesRegex(RuntimeError, "checksum"):
+                    bootstrap.install_vulkan_multiview_runtime()
+            self.assertFalse(bad_destination.exists())
+
     def test_gpu_capabilities_fall_back_to_vulkan(self):
         import torch
         from backend.app.main import _gpu_info
@@ -141,6 +212,31 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(gpu["name"], "AMD Radeon RX 7700 XT")
         self.assertFalse(gpu["cuda"])
         self.assertFalse(gpu["native_inference_ready"])
+
+    def test_vulkan_discovery_returns_raw_index_of_preferred_discrete_gpu(self):
+        loader = MagicMock()
+
+        def enumerate_devices(instance, count, devices):
+            count._obj.value = 3
+            if devices is not None:
+                devices[0], devices[1], devices[2] = 1, 2, 3
+            return 0
+
+        def get_properties(device, buffer):
+            properties = ctypes.cast(buffer, ctypes.POINTER(vulkan._PhysicalDevicePropertiesPrefix)).contents
+            properties.deviceType, properties.deviceName = {
+                1: (4, b"CPU"),
+                2: (1, b"Integrated"),
+                3: (2, b"Discrete"),
+            }[device]
+
+        loader.vkCreateInstance.return_value = 0
+        loader.vkEnumeratePhysicalDevices.side_effect = enumerate_devices
+        loader.vkGetPhysicalDeviceProperties.side_effect = get_properties
+        with patch.object(vulkan.ctypes, "WinDLL", return_value=loader):
+            device, diagnostic = vulkan.discover_gpu_device()
+        self.assertEqual(device, (2, "Discrete"))
+        self.assertIsNone(diagnostic)
 
     def test_model_download_failure_keeps_actual_error(self):
         from backend.app.main import DownloadState, _run_model_download
@@ -203,7 +299,7 @@ class ApiTests(unittest.TestCase):
             "left": Artifact(id="left", name="left.png", kind="image", path="left.png", size_bytes=1, created_at=0),
         }
         readiness = {"trellis_cpp_ready": True, "trellis_refiner_ready": False, "instant_meshes_ready": False}
-        with patch("backend.app.main.read_artifact", side_effect=artifacts.__getitem__), patch("backend.app.main._model_readiness", return_value=readiness):
+        with patch("backend.app.main.read_artifact", side_effect=artifacts.__getitem__), patch("backend.app.main._model_readiness", return_value=readiness), patch("backend.app.main._gpu_info", return_value={"cuda": True, "vulkan": False}):
             with self.assertRaises(HTTPException) as error:
                 asyncio.run(create_job(request, BackgroundTasks()))
         self.assertEqual(error.exception.status_code, 409)
@@ -222,7 +318,7 @@ class ApiTests(unittest.TestCase):
         }
         readiness = {"trellis_cpp_ready": False, "trellis_refiner_ready": True, "instant_meshes_ready": False}
         with TemporaryDirectory() as directory:
-            with patch("backend.app.main.read_artifact", side_effect=artifacts.__getitem__), patch("backend.app.main._model_readiness", return_value=readiness), patch("backend.app.main.JOBS_DIR", Path(directory)):
+            with patch("backend.app.main.read_artifact", side_effect=artifacts.__getitem__), patch("backend.app.main._model_readiness", return_value=readiness), patch("backend.app.main._gpu_info", return_value={"cuda": True, "vulkan": False}), patch("backend.app.main.JOBS_DIR", Path(directory)):
                 tasks = BackgroundTasks()
                 job = asyncio.run(create_job(request, tasks))
         try:
@@ -232,6 +328,106 @@ class ApiTests(unittest.TestCase):
             self.assertIs(tasks.tasks[0].args[1], request)
         finally:
             jobs.pop(job.id, None)
+
+    def test_vulkan_multiview_requires_its_own_runtime_and_queues_without_fp8(self):
+        request = JobRequest(kind="generate", source_artifact_id="front", multi_view=True, view_artifact_ids={"back": "back"})
+        artifacts = {
+            "front": Artifact(id="front", name="front.png", kind="image", path="front.png", size_bytes=1, created_at=0),
+            "back": Artifact(id="back", name="back.png", kind="image", path="back.png", size_bytes=1, created_at=0),
+        }
+        readiness = {"trellis_cpp_ready": True, "trellis_vulkan_multiview_ready": False, "trellis_refiner_ready": False}
+        with TemporaryDirectory() as directory:
+            with patch("backend.app.main.read_artifact", side_effect=artifacts.__getitem__), \
+                 patch("backend.app.main._model_readiness", return_value=readiness), \
+                 patch("backend.app.main._gpu_info", return_value={"cuda": False, "vulkan": True}), \
+                 patch("backend.app.main.JOBS_DIR", Path(directory)):
+                with self.assertRaises(HTTPException) as error:
+                    asyncio.run(create_job(request, BackgroundTasks()))
+                self.assertEqual(error.exception.status_code, 409)
+                self.assertIn("Vulkan multi-view", error.exception.detail)
+                readiness["trellis_vulkan_multiview_ready"] = True
+                tasks = BackgroundTasks()
+                job = asyncio.run(create_job(request, tasks))
+        try:
+            self.assertEqual(job.status, "queued")
+            self.assertEqual(len(tasks.tasks), 1)
+        finally:
+            jobs.pop(job.id, None)
+
+    def test_vulkan_multiview_server_sends_each_named_image_in_order(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            views = {}
+            for direction in ("front", "left", "back"):
+                image = root / f"{direction}.png"
+                Image.new("RGB", (4, 4), "red").save(image)
+                views[direction] = image
+            server = MagicMock()
+            server.stdout = iter(())
+            server.poll.return_value = None
+            response = MagicMock(ok=True, content=b"model")
+            output = root / "result.glb"
+            with patch.object(native, "trellis_vulkan_multiview_ready", return_value=True), \
+                 patch.object(native, "trellis_vulkan_multiview_dir", return_value=root), \
+                 patch.object(vulkan, "discover_gpu_device", return_value=((5, "AMD Radeon"), None)), \
+                 patch.dict("os.environ", {}, clear=True), \
+                 patch("backend.app.native.subprocess.Popen", return_value=server) as popen, \
+                 patch("requests.get", return_value=MagicMock(ok=True)), \
+                 patch("requests.post", return_value=response) as post:
+                result = native.run_trellis_vulkan_multiview(views, output, 512, seed=7)
+            self.assertEqual(output.read_bytes(), b"model")
+            self.assertTrue(result["textured"])
+            self.assertEqual(result["backend"], "trellis.cpp-vulkan-multiview")
+            self.assertNotIn("--no-texture", popen.call_args.args[0])
+            self.assertEqual(popen.call_args.kwargs["env"]["GGML_VK_VISIBLE_DEVICES"], "5")
+            self.assertEqual(post.call_args.kwargs["data"]["azimuths"], "front,left,back")
+            self.assertEqual([entry[1][0] for entry in post.call_args.kwargs["files"]], ["front.png", "left.png", "back.png"])
+            self.assertEqual(post.call_args.kwargs["data"]["seed"], "7")
+
+    def test_vulkan_multiview_honors_explicit_device_selection(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            image = root / "front.png"
+            Image.new("RGB", (4, 4), "red").save(image)
+            server = MagicMock()
+            server.stdout = iter(())
+            server.poll.return_value = None
+            with patch.dict("os.environ", {"GGML_VK_VISIBLE_DEVICES": "1"}), \
+                 patch.object(vulkan, "discover_gpu_device") as discover, \
+                 patch("backend.app.native.subprocess.Popen", return_value=server) as popen, \
+                 patch("requests.get", return_value=MagicMock(ok=True)), \
+                 patch("requests.post", return_value=MagicMock(ok=True, content=b"model")):
+                native._run_trellis_server(root / "server.exe", {"front": image}, root / "result.glb", 512, 0, False, None, select_vulkan_gpu=True)
+            discover.assert_not_called()
+            self.assertIsNone(popen.call_args.kwargs["env"])
+
+    def test_vulkan_multiview_job_uses_vulkan_generator(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            artifacts = {
+                direction: Artifact(id=direction, name=f"{direction}.png", kind="image", path=str(root / f"{direction}.png"), size_bytes=1, created_at=0)
+                for direction in ("front", "left")
+            }
+            request = JobRequest(kind="generate", source_artifact_id="front", multi_view=True, view_artifact_ids={"left": "left"}, seed=42)
+            job = JobState(id="vulkan-test", kind="generate")
+
+            def generate(views, output, resolution, seed, progress):
+                output.write_bytes(b"g" * 64)
+                return {"backend": "trellis.cpp-vulkan-multiview", "textured": True}
+
+            with patch("backend.app.main.ARTIFACTS", root), \
+                 patch("backend.app.main.read_artifact", side_effect=artifacts.__getitem__), \
+                 patch("backend.app.main._gpu_info", return_value={"cuda": False, "vulkan": True}), \
+                 patch("backend.app.main._job_log"), \
+                 patch("backend.app.main.save_artifact", return_value=artifacts["front"]) as save, \
+                 patch.object(native, "run_trellis_vulkan_multiview", side_effect=generate) as vulkan_generate, \
+                 patch.object(native, "run_trellis_multiview") as cuda_generate:
+                asyncio.run(_execute_job(job, request))
+            self.assertEqual(job.status, "completed")
+            cuda_generate.assert_not_called()
+            self.assertEqual(set(vulkan_generate.call_args.args[0]), {"front", "left"})
+            self.assertEqual(vulkan_generate.call_args.args[3], 42)
+            self.assertEqual(save.call_args.kwargs["metadata"]["backend"], "trellis.cpp-vulkan-multiview")
 
     def test_multiview_refine_requires_front_and_additional_views(self):
         source = Artifact(id="mesh", name="mesh.glb", kind="glb", path="mesh.glb", size_bytes=1, created_at=0)

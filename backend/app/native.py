@@ -60,6 +60,10 @@ def trellis_vulkan_install_dir() -> Path:
     return ROOT / "studio-data" / "tools" / "trellis-cpp-vulkan"
 
 
+def trellis_vulkan_multiview_dir() -> Path:
+    return ROOT / "studio-data" / "tools" / "trellis-cpp-vulkan-multiview"
+
+
 def trellis_model_dir() -> Path:
     return configured_path("TRELLIS_CPP_MODEL_DIR", ROOT / "studio-data" / "models" / "trellis-cpp")
 
@@ -133,6 +137,21 @@ def trellis_workflow_missing_files() -> list[Path]:
 
 def trellis_workflow_ready() -> bool:
     return not trellis_workflow_missing_files()
+
+
+def trellis_vulkan_multiview_missing_files() -> list[Path]:
+    root = trellis_model_dir()
+    files = trellis_model_files() + [root / name for name in (
+        "tex_dec.gguf", "tex_flow_512.gguf", "tex_flow_1024.gguf",
+    )]
+    return [path for path in files if not path.is_file() or path.stat().st_size == 0]
+
+
+def trellis_vulkan_multiview_ready() -> bool:
+    runtime = trellis_vulkan_multiview_dir()
+    return all((runtime / name).is_file() for name in (
+        "trellis-server.exe", "ggml.dll", "ggml-base.dll", "ggml-cpu.dll", "ggml-vulkan.dll",
+    )) and not trellis_vulkan_multiview_missing_files()
 
 
 def trellis_cli() -> Path | None:
@@ -300,20 +319,55 @@ def run_trellis(input_image: Path, output_glb: Path, resolution: int, seed: int 
     missing = trellis_workflow_missing_files()
     if missing:
         raise RuntimeError("trellis.cpp model download is incomplete: " + ", ".join(path.name for path in missing))
-    # trellis.cpp publishes the Windows binary as trellis-server.exe. It is not
-    # a user-facing service here: AISmith 3D starts it on a private loopback port
-    # for one job, sends the image itself, then terminates it to release VRAM.
+    actual_resolution = _run_trellis_server(cli, {"front": input_image}, output_glb, resolution, seed, False, progress)
+    return {"backend": "trellis.cpp", "model_set": "ilintar/trellis2-gguf geometry", "resolution": actual_resolution, "seed": seed, "textured": False}
+
+
+def run_trellis_vulkan_multiview(views: dict[str, Path], output_glb: Path, resolution: int, seed: int = 0, progress: Progress | None = None) -> dict[str, Any]:
+    if "front" not in views or not 2 <= len(views) <= 3 or set(views) - {"front", "left", "right", "back"}:
+        raise ValueError("Multi-view generation requires a front view and one or two additional named views.")
+    if not trellis_vulkan_multiview_ready():
+        raise RuntimeError("Vulkan multi-view is not ready. Download its model and runtime from Generate first.")
+    for direction, image in views.items():
+        if not image.is_file():
+            raise FileNotFoundError(f"The {direction} view image could not be found: {image}")
+    cli = trellis_vulkan_multiview_dir() / "trellis-server.exe"
+    actual_resolution = _run_trellis_server(cli, views, output_glb, resolution, seed, True, progress, select_vulkan_gpu=True)
+    return {
+        "backend": "trellis.cpp-vulkan-multiview",
+        "model_set": "ilintar/trellis2-gguf",
+        "resolution": actual_resolution,
+        "seed": seed,
+        "view_count": len(views),
+        "view_directions": list(views),
+        "textured": True,
+    }
+
+
+def _run_trellis_server(cli: Path, views: dict[str, Path], output_glb: Path, resolution: int, seed: int, textured: bool, progress: Progress | None, *, select_vulkan_gpu: bool = False) -> int:
     import requests
-    from PIL import Image
 
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
         probe.bind(("127.0.0.1", 0))
         port = int(probe.getsockname()[1])
     actual_resolution = 512 if resolution <= 512 else 1024
-    command = [str(cli), "--models", str(trellis_model_dir()), "--res", str(actual_resolution), "--no-texture", "--require-gpu", "--seed", str(seed), "--host", "127.0.0.1", "--port", str(port)]
+    command = [str(cli), "--models", str(trellis_model_dir()), "--res", str(actual_resolution), "--require-gpu", "--seed", str(seed), "--host", "127.0.0.1", "--port", str(port)]
+    if not textured:
+        command.append("--no-texture")
+    env = None
+    if select_vulkan_gpu and "GGML_VK_VISIBLE_DEVICES" not in os.environ:
+        from . import vulkan
+
+        device, diagnostic = vulkan.discover_gpu_device()
+        if device is None:
+            raise RuntimeError(f"No usable Vulkan GPU was detected. {diagnostic or 'Check your GPU driver.'}")
+        env = os.environ.copy()
+        env["GGML_VK_VISIBLE_DEVICES"] = str(device[0])
+        if progress:
+            progress(f"Using Vulkan GPU: {device[1]}")
     if progress:
         progress("Starting private native trellis.cpp worker")
-    server = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+    server = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, env=env)
     _set_active_process(server)
     server_output = ""
     log_lines: list[str] = []
@@ -326,7 +380,7 @@ def run_trellis(input_image: Path, output_glb: Path, resolution: int, seed: int 
             if not line:
                 continue
             log_lines.append(line)
-            if progress and ("[" in line and "/6]" in line):
+            if progress and ("[" in line and ("/6]" in line or "/7]" in line)):
                 progress(line)
 
     log_thread = threading.Thread(target=relay_native_log, name="aismith-trellis-log", daemon=True)
@@ -362,13 +416,16 @@ def run_trellis(input_image: Path, output_glb: Path, resolution: int, seed: int 
             raise RuntimeError("trellis.cpp worker did not become ready within 90 seconds")
         if progress:
             progress("Preparing aspect-preserving transparent input for Trellis2")
-        prepared_png = prepare_trellis_input(input_image)
+        files = [("image", (f"{direction}.png", prepare_trellis_input(image), "image/png")) for direction, image in views.items()]
+        data = {"seed": str(seed), "resolution": str(actual_resolution)}
+        if len(views) > 1:
+            data["azimuths"] = ",".join(views)
         if progress:
             progress("Running native Trellis image-to-3D")
         response = requests.post(
             f"http://127.0.0.1:{port}/generate",
-            files={"image": ("reference.png", prepared_png, "image/png")},
-            data={"seed": str(seed), "resolution": str(actual_resolution)},
+            files=files,
+            data=data,
             timeout=7200,
         )
         if not response.ok:
@@ -377,7 +434,7 @@ def run_trellis(input_image: Path, output_glb: Path, resolution: int, seed: int 
         output_glb.write_bytes(response.content)
     finally:
         stop_server()
-    return {"backend": "trellis.cpp", "model_set": "ilintar/trellis2-gguf geometry", "resolution": actual_resolution, "seed": seed, "textured": False}
+    return actual_resolution
 
 
 def run_trellis_gguf(input_image: Path, output_glb: Path, resolution: int, progress: Progress | None = None) -> dict[str, Any]:

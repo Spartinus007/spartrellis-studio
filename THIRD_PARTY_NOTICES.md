@@ -10,7 +10,7 @@ AISmith 3D incorporates or integrates the following third-party projects. This f
 | [ComfyUI-Trellis2](https://github.com/visualbruno/ComfyUI-Trellis2) | Vendored TRELLIS.2 node code used by the isolated refiner | MIT; source text: `vendor/ComfyUI-Trellis2/LICENSE`. Copyright (c) Microsoft Corporation. |
 | [ComfyUI-Trellis2-GGUF](https://github.com/visualbruno/ComfyUI-Trellis2-GGUF) | Vendored optional GGUF-node integration | MIT; source text: `vendor/ComfyUI-Trellis2-GGUF/LICENSE`. Copyright (c) Microsoft Corporation. |
 | [TRELLIS.2](https://github.com/microsoft/TRELLIS.2) | Underlying image-to-3D research/model implementation | See the upstream repository and model-card terms. |
-| [trellis.cpp](https://github.com/ilintar/trellis.cpp) | Downloaded native CUDA geometry runtime | Downloaded on demand; see its upstream repository/release license. |
+| [trellis.cpp](https://github.com/pwilkin/trellis.cpp) | Downloaded native CUDA/Vulkan geometry runtime and experimental Vulkan multi-view runtime | MIT; the experimental runtime archive includes the upstream and bundled dependency licenses. |
 | [ComfyUI](https://github.com/comfyanonymous/ComfyUI) | Downloaded on demand as a local refiner runtime; no ComfyUI server is exposed | Downloaded on demand; see the upstream repository license. |
 
 Python and JavaScript packages are installed from their respective package registries and remain subject to their own licenses. Model weights are not included in this repository and may impose separate use, redistribution, or attribution terms.

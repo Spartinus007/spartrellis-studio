@@ -33,6 +33,12 @@ class _PhysicalDevicePropertiesPrefix(ctypes.Structure):
 
 def discover_gpu() -> tuple[str | None, str | None]:
     """Return a physical GPU name or an explanation if Vulkan cannot be probed."""
+    device, diagnostic = discover_gpu_device()
+    return (device[1] if device else None), diagnostic
+
+
+def discover_gpu_device() -> tuple[tuple[int, str] | None, str | None]:
+    """Return the preferred physical-device index and name."""
     if os.name != "nt":
         return None, "Vulkan GPU discovery is currently supported on Windows only."
     try:
@@ -64,15 +70,16 @@ def discover_gpu() -> tuple[str | None, str | None]:
         if result != 0:
             return None, f"Vulkan device enumeration failed (VkResult {result})."
         found = []
-        for device in devices[:count.value]:
+        for index, device in enumerate(devices[:count.value]):
             # The Vulkan driver writes the full VkPhysicalDeviceProperties struct.
             properties_buffer = ctypes.create_string_buffer(4096)
             loader.vkGetPhysicalDeviceProperties(device, properties_buffer)
             properties = _PhysicalDevicePropertiesPrefix.from_buffer(properties_buffer)
             if properties.deviceType in (1, 2):
-                found.append((properties.deviceType, properties.deviceName.decode("utf-8", errors="replace")))
+                found.append((properties.deviceType, index, properties.deviceName.decode("utf-8", errors="replace")))
         if not found:
             return None, "No integrated or discrete Vulkan GPU was found."
-        return max(found, key=lambda item: item[0])[1], None
+        _, index, name = max(found, key=lambda item: item[0])
+        return (index, name), None
     finally:
         loader.vkDestroyInstance(instance, None)

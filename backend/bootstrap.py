@@ -24,7 +24,16 @@ ROOT = Path(__file__).resolve().parents[1]
 TRELLIS_CPP_MODELS = "ilintar/trellis2-gguf"
 VULKAN_RELEASE = "https://github.com/pwilkin/trellis.cpp/releases/download/v0.4.3/trellis-vulkan-windows-x64.zip"
 VULKAN_SHA256 = "a9566a1eed92c3ced893bb6e65b8a6d6d1b3a68c11724b8b1a2d8d6b5a0f8525"
+VULKAN_MULTIVIEW_RELEASE = "https://github.com/Spartinus007/spartrellis-studio/releases/download/vulkan-multiview-20261128/trellis-vulkan-multiview-windows-x64.zip"
+VULKAN_MULTIVIEW_SHA256 = "fe9786b188e020c2b4b7de3752f9b527d359cb1008938884f06ae9e116958fe0"
 VULKAN_FILES = {"trellis-server.exe", "ggml.dll", "ggml-base.dll", "ggml-cpu.dll", "ggml-vulkan.dll"}
+VULKAN_MULTIVIEW_FILES = VULKAN_FILES | {
+    "LICENSE-trellis-cpp.txt", "LICENSE-ggml.txt", "LICENSE-cgltf.txt",
+    "LICENSE-fqms.txt", "LICENSE-meshoptimizer.txt", "LICENSE-xatlas.h", "LICENSE-xatlas.cpp",
+    "LICENSE-stb-image.h", "LICENSE-stb-image-write.h", "LICENSE-stb-image-resize.h",
+    "LICENSE-cpp-httplib.h", "LICENSE-cpp-httplib.txt", "LICENSE-webp.txt",
+    "LICENSE-webp-patents.txt",
+}
 
 
 class AISmithDownloadProgress(BaseTqdm):
@@ -87,11 +96,12 @@ def trellis_gguf_manifest() -> list[tuple[str, str, str]]:
     return [(TRELLIS_CPP_MODELS, filename, filename) for filename in filenames]
 
 
-def download_model_files(model_root: Path) -> None:
+def download_model_files(model_root: Path, manifest: list[tuple[str, str, str]] | None = None) -> None:
     """Fetch the standalone geometry bundle file-by-file."""
     from huggingface_hub import hf_hub_download
 
-    manifest = trellis_gguf_manifest()
+    if manifest is None:
+        manifest = trellis_gguf_manifest()
     for index, (repo, remote, relative) in enumerate(manifest, start=1):
         path = model_root / relative
         if path.is_file() and path.stat().st_size > 0:
@@ -112,6 +122,27 @@ def download_model_files(model_root: Path) -> None:
                 time.sleep(attempt * 2)
 
 
+def _install_verified_runtime(destination: Path, url: str, checksum: str, files: set[str]) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="trellis-vulkan-", dir=destination.parent) as temp:
+        temporary = Path(temp)
+        archive = temporary / "vulkan.zip"
+        download_release(url, archive)
+        with archive.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        if digest != checksum:
+            raise RuntimeError("trellis.cpp Vulkan runtime checksum does not match the pinned release.")
+        extracted = temporary / "runtime"
+        extracted.mkdir()
+        with zipfile.ZipFile(archive) as bundle:
+            if set(bundle.namelist()) != files or len(bundle.namelist()) != len(files):
+                raise RuntimeError("The trellis.cpp Vulkan archive has unexpected files.")
+            for name in sorted(files):
+                with bundle.open(name) as source, (extracted / name).open("wb") as target:
+                    shutil.copyfileobj(source, target)
+        extracted.rename(destination)
+
+
 def install_vulkan_runtime() -> None:
     from backend.app import native, vulkan
 
@@ -127,26 +158,27 @@ def install_vulkan_runtime() -> None:
     destination = native.trellis_vulkan_install_dir()
     if destination.exists():
         raise RuntimeError(f"The managed Vulkan runtime directory is incomplete: {destination}. Remove or repair it before retrying.")
-    destination.parent.mkdir(parents=True, exist_ok=True)
     print("[AISmith 3D] Downloading the trellis.cpp Vulkan runtime...", flush=True)
-    with tempfile.TemporaryDirectory(prefix="trellis-vulkan-", dir=destination.parent) as temp:
-        temporary = Path(temp)
-        archive = temporary / "vulkan.zip"
-        download_release(VULKAN_RELEASE, archive)
-        with archive.open("rb") as stream:
-            digest = hashlib.file_digest(stream, "sha256").hexdigest()
-        if digest != VULKAN_SHA256:
-            raise RuntimeError("trellis.cpp Vulkan runtime checksum does not match the official release.")
-        extracted = temporary / "runtime"
-        extracted.mkdir()
-        with zipfile.ZipFile(archive) as bundle:
-            if set(bundle.namelist()) != VULKAN_FILES or len(bundle.namelist()) != len(VULKAN_FILES):
-                raise RuntimeError("The trellis.cpp Vulkan archive has unexpected files.")
-            for name in sorted(VULKAN_FILES):
-                with bundle.open(name) as source, (extracted / name).open("wb") as target:
-                    shutil.copyfileobj(source, target)
-        extracted.rename(destination)
+    _install_verified_runtime(destination, VULKAN_RELEASE, VULKAN_SHA256, VULKAN_FILES)
     print("[AISmith 3D] trellis.cpp Vulkan runtime installed.", flush=True)
+
+
+def install_vulkan_multiview_runtime() -> None:
+    from backend.app import native, vulkan
+
+    destination = native.trellis_vulkan_multiview_dir()
+    if all((destination / name).is_file() for name in VULKAN_MULTIVIEW_FILES):
+        return
+    if os.name != "nt":
+        raise RuntimeError("Automatic Vulkan multi-view installation currently supports Windows only.")
+    if destination.exists():
+        raise RuntimeError(f"The Vulkan multi-view runtime directory is incomplete: {destination}. Remove or repair it before retrying.")
+    gpu_name, diagnostic = vulkan.discover_gpu()
+    if not gpu_name:
+        raise RuntimeError(f"No usable Vulkan GPU was detected. {diagnostic or 'Check your GPU driver.'}")
+    print("[AISmith 3D] Downloading the experimental Vulkan multi-view runtime...", flush=True)
+    _install_verified_runtime(destination, VULKAN_MULTIVIEW_RELEASE, VULKAN_MULTIVIEW_SHA256, VULKAN_MULTIVIEW_FILES)
+    print("[AISmith 3D] Vulkan multi-view runtime installed.", flush=True)
 
 
 def download_trellis() -> None:
@@ -164,15 +196,35 @@ def download_trellis() -> None:
     print("[AISmith 3D] trellis.cpp geometry workflow is ready.")
 
 
+def download_trellis_multiview() -> None:
+    from backend.app import native
+
+    install_vulkan_multiview_runtime()
+    model_root = native.trellis_model_dir()
+    model_root.mkdir(parents=True, exist_ok=True)
+    manifest = trellis_gguf_manifest() + [
+        (TRELLIS_CPP_MODELS, name, name)
+        for name in ("tex_dec.gguf", "tex_flow_512.gguf", "tex_flow_1024.gguf")
+    ]
+    print("[AISmith 3D] Downloading Vulkan multi-view geometry and texture models...", flush=True)
+    download_model_files(model_root, manifest)
+    missing = native.trellis_vulkan_multiview_missing_files()
+    if missing:
+        raise RuntimeError("Vulkan multi-view model download is incomplete: " + ", ".join(path.name for path in missing))
+    print("[AISmith 3D] Vulkan multi-view workflow is ready.", flush=True)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--download-models", action="store_true")
-    parser.add_argument("--download-model", choices=("trellis-cpp", "trellis2", "all"))
+    parser.add_argument("--download-model", choices=("trellis-cpp", "trellis-cpp-multiview", "trellis2", "all"))
     args = parser.parse_args()
     if args.download_models:
         download_trellis()
     elif args.download_model:
-        if args.download_model in {"trellis-cpp", "trellis2", "all"}:
+        if args.download_model == "trellis-cpp-multiview":
+            download_trellis_multiview()
+        elif args.download_model in {"trellis-cpp", "trellis2", "all"}:
             download_trellis()
 
 

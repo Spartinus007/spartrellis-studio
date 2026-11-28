@@ -60,6 +60,7 @@ jobs:
             'LICENSE-fqms.txt' = 'thirdparty\fqms\LICENSE.md'
             'LICENSE-meshoptimizer.txt' = 'thirdparty\meshoptimizer\LICENSE.md'
             'LICENSE-xatlas.h' = 'thirdparty\xatlas\xatlas.h'
+            'LICENSE-xatlas.cpp' = 'thirdparty\xatlas\xatlas.cpp'
             'LICENSE-stb-image.h' = 'thirdparty\stb\stb_image.h'
             'LICENSE-stb-image-write.h' = 'thirdparty\stb\stb_image_write.h'
             'LICENSE-stb-image-resize.h' = 'thirdparty\stb\stb_image_resize.h'

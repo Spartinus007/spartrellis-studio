@@ -327,11 +327,16 @@ downloads: dict[str, DownloadState] = {}
 def _model_readiness() -> dict[str, bool]:
     return {
         "trellis_cpp_ready": native.trellis_cli() is not None and native.trellis_workflow_ready(),
+        "trellis_vulkan_multiview_ready": native.trellis_vulkan_multiview_ready(),
         # Kept for older frontend clients; it now means the C++ geometry set.
         "trellis_gguf_ready": native.trellis_cli() is not None and native.trellis_workflow_ready(),
         "instant_meshes_ready": native.instant_meshes_exe() is not None,
         "trellis_refiner_ready": native.trellis_refiner_ready(),
     }
+
+
+def _use_vulkan_multiview(gpu: dict[str, Any]) -> bool:
+    return bool(gpu.get("vulkan") and not gpu.get("cuda"))
 
 
 def _download_log(state: DownloadState, message: str, progress: int | None = None) -> None:
@@ -554,8 +559,9 @@ async def _execute_job(job: JobState, request: JobRequest) -> None:
             return
         job.status = "running"
         _job_log(job, "Preparing native local worker", 5)
+        use_vulkan_multiview = request.kind == "generate" and request.multi_view and _use_vulkan_multiview(_gpu_info())
         model_name = (
-            "trellis2-fp8" if request.multi_view else "trellis-cpp"
+            ("trellis-cpp-multiview" if use_vulkan_multiview else "trellis2-fp8") if request.multi_view else "trellis-cpp"
         ) if request.kind == "generate" else {
             "retopologize": "trellis2-fp8",
             "retopo": "instant-meshes",
@@ -586,9 +592,11 @@ async def _execute_job(job: JobState, request: JobRequest) -> None:
                     views[direction] = image
                 metadata["source_image_artifact_ids"] = [image.id for image in views.values()]
                 metadata["view_directions"] = list(views)
-                _job_log(job, f"Selected TRELLIS.2 FP8 multi-view generation with {len(views)} views", 12)
+                generator = native.run_trellis_vulkan_multiview if use_vulkan_multiview else native.run_trellis_multiview
+                backend_name = "experimental Vulkan" if use_vulkan_multiview else "TRELLIS.2 FP8"
+                _job_log(job, f"Selected {backend_name} multi-view generation with {len(views)} views", 12)
                 result = await asyncio.to_thread(
-                    native.run_trellis_multiview,
+                    generator,
                     {direction: Path(image.path) for direction, image in views.items()},
                     output,
                     request.resolution,
@@ -698,6 +706,7 @@ async def capabilities() -> dict[str, Any]:
         "models": {
             "trellis_cpp": native.trellis_cli() is not None,
             "trellis_cpp_ready": readiness["trellis_cpp_ready"],
+            "trellis_vulkan_multiview_ready": readiness["trellis_vulkan_multiview_ready"],
             "trellis_gguf_ready": readiness["trellis_gguf_ready"],
             "trellis2_native": native.trellis_cli() is not None,
             "instant_meshes_native": native.instant_meshes_exe() is not None,
@@ -778,8 +787,12 @@ async def create_job(request: JobRequest, background_tasks: BackgroundTasks) -> 
                 raise HTTPException(status_code=400, detail=f"The {direction} refinement view must be an uploaded image.")
     readiness = _model_readiness()
     if request.kind == "generate":
-        if request.multi_view and not readiness["trellis_refiner_ready"]:
-            raise HTTPException(status_code=409, detail="TRELLIS.2 FP8 is required for multi-view generation. Download it from Generate before starting.")
+        if request.multi_view:
+            if _use_vulkan_multiview(_gpu_info()):
+                if not readiness["trellis_vulkan_multiview_ready"]:
+                    raise HTTPException(status_code=409, detail="Vulkan multi-view is not ready. Download its model from Generate before starting.")
+            elif not readiness["trellis_refiner_ready"]:
+                raise HTTPException(status_code=409, detail="TRELLIS.2 FP8 is required for multi-view generation. Download it from Generate before starting.")
         if not request.multi_view and not readiness["trellis_cpp_ready"]:
             raise HTTPException(status_code=409, detail="The trellis.cpp geometry workflow is not downloaded. Open Generate and download it before starting inference.")
     if request.kind == "retopologize" and not readiness["trellis_refiner_ready"]:
@@ -802,12 +815,14 @@ async def list_downloads() -> list[dict[str, Any]]:
 
 @app.post("/api/models/{name}/download", response_model=DownloadState)
 async def download_model(name: str, background_tasks: BackgroundTasks) -> DownloadState:
-    if name not in {"trellis-cpp", "trellis2", "instant-meshes", "trellis-refiner"}:
+    if name not in {"trellis-cpp", "trellis-cpp-multiview", "trellis2", "instant-meshes", "trellis-refiner"}:
         raise HTTPException(status_code=404, detail="This tab has no downloadable model package")
     gpu = _gpu_info()
     readiness = _model_readiness()
     if name in {"trellis2", "trellis-refiner"}:
         ready = readiness["trellis_refiner_ready"]
+    elif name == "trellis-cpp-multiview":
+        ready = readiness["trellis_vulkan_multiview_ready"]
     elif name == "trellis-cpp":
         ready = readiness["trellis_cpp_ready"]
     else:
