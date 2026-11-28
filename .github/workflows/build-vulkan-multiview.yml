@@ -1,0 +1,62 @@
+name: Build experimental Vulkan multi-view runtime
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - name: Check out pinned trellis.cpp
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: pwilkin/trellis.cpp
+          ref: 7c600c64b547fddb989c66df0b1cb045add788ed
+          submodules: recursive
+          persist-credentials: false
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+      - uses: seanmiddleditch/gha-setup-ninja@96bed6edff20d1dd61ecff9b75cc519d516e6401
+      - uses: jakoch/install-vulkan-sdk-action@7fe84289ddbf750f7eff9f8e4588e600e1dd06c8
+        with:
+          vulkan_version: 1.4.309.0
+          install_runtime: true
+          cache: true
+      - name: Install pinned SPIR-V headers
+        shell: pwsh
+        run: |
+          git clone https://github.com/KhronosGroup/SPIRV-Headers.git "$env:RUNNER_TEMP\spirv-headers"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C "$env:RUNNER_TEMP\spirv-headers" checkout --detach 09913f088a1197aba4aefd300a876b2ebbaa3391
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake -S "$env:RUNNER_TEMP\spirv-headers" -B "$env:RUNNER_TEMP\spirv-build" "-DCMAKE_INSTALL_PREFIX=$env:RUNNER_TEMP\spirv-install"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build "$env:RUNNER_TEMP\spirv-build" --target install --config Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build and test runtime
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGGML_VULKAN=ON -DGGML_OPENMP=OFF "-DCMAKE_PREFIX_PATH=$env:RUNNER_TEMP\spirv-install"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build --target trellis-server trellis-test-multiview --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\build\trellis-test-multiview.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Package runtime
+        shell: pwsh
+        run: |
+          $files = @('trellis-server.exe', 'ggml.dll', 'ggml-base.dll', 'ggml-cpu.dll', 'ggml-vulkan.dll')
+          New-Item -ItemType Directory -Path dist | Out-Null
+          foreach ($file in $files) {
+            if (-not (Test-Path "build\$file" -PathType Leaf)) { throw "Missing runtime file: $file" }
+            Copy-Item "build\$file" dist
+          }
+          Compress-Archive -Path dist\* -DestinationPath trellis-vulkan-multiview-windows-x64.zip
+          Get-FileHash trellis-vulkan-multiview-windows-x64.zip -Algorithm SHA256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: trellis-vulkan-multiview-windows-x64
+          path: trellis-vulkan-multiview-windows-x64.zip
+          if-no-files-found: error
