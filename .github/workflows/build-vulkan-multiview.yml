@@ -53,6 +53,28 @@ jobs:
             if (-not (Test-Path "build\$file" -PathType Leaf)) { throw "Missing runtime file: $file" }
             Copy-Item "build\$file" dist
           }
+          $notices = @{
+            'LICENSE-trellis-cpp.txt' = 'LICENSE'
+            'LICENSE-ggml.txt' = 'thirdparty\ggml\LICENSE'
+            'LICENSE-cgltf.txt' = 'thirdparty\cgltf\LICENSE'
+            'LICENSE-fqms.txt' = 'thirdparty\fqms\LICENSE.md'
+            'LICENSE-meshoptimizer.txt' = 'thirdparty\meshoptimizer\LICENSE.md'
+            'LICENSE-xatlas.h' = 'thirdparty\xatlas\xatlas.h'
+            'LICENSE-stb-image.h' = 'thirdparty\stb\stb_image.h'
+            'LICENSE-stb-image-write.h' = 'thirdparty\stb\stb_image_write.h'
+            'LICENSE-stb-image-resize.h' = 'thirdparty\stb\stb_image_resize.h'
+            'LICENSE-cpp-httplib.h' = 'thirdparty\cpp-httplib\httplib.h'
+            'LICENSE-webp.txt' = 'build\_deps\libwebp-src\COPYING'
+            'LICENSE-webp-patents.txt' = 'build\_deps\libwebp-src\PATENTS'
+          }
+          foreach ($name in $notices.Keys) {
+            if (-not (Test-Path $notices[$name] -PathType Leaf)) { throw "Missing license: $($notices[$name])" }
+            Copy-Item $notices[$name] "dist\$name"
+          }
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/yhirose/cpp-httplib/v0.18.7/LICENSE' -OutFile 'dist\LICENSE-cpp-httplib.txt'
+          if ((Get-FileHash 'dist\LICENSE-cpp-httplib.txt' -Algorithm SHA256).Hash -ne '4B45CBE16D7B71B89AE6127E26E0D90A029198CA5E958AD8E3D0B8BBED364D8B') {
+            throw 'Unexpected cpp-httplib license checksum'
+          }
           Compress-Archive -Path dist\* -DestinationPath trellis-vulkan-multiview-windows-x64.zip
           Get-FileHash trellis-vulkan-multiview-windows-x64.zip -Algorithm SHA256
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
