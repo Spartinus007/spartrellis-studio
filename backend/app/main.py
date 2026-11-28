@@ -22,7 +22,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from . import native
+from . import native, vulkan
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -234,7 +234,7 @@ def read_artifact(artifact_id: str) -> Artifact:
 
 
 def _gpu_info() -> dict[str, Any]:
-    info: dict[str, Any] = {"available": False, "name": "CPU / undetected", "vram_total_mb": 0, "vram_used_mb": 0, "cuda": False, "torch_cuda_available": False, "compute_capability": None}
+    info: dict[str, Any] = {"available": False, "name": "CPU / undetected", "vram_total_mb": 0, "vram_used_mb": 0, "cuda": False, "vulkan": None, "torch_cuda_available": False, "compute_capability": None}
     try:
         result = subprocess.run(["nvidia-smi", "--query-gpu=name,memory.total,memory.used,compute_cap", "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=2)
         if result.returncode == 0 and result.stdout.strip():
@@ -251,6 +251,13 @@ def _gpu_info() -> dict[str, Any]:
             info.update({"available": True, "name": properties.name, "vram_total_mb": round(properties.total_memory / 1024 / 1024), "cuda": True, "torch_cuda_available": True, "compute_capability": f"{properties.major}.{properties.minor}"})
     except Exception:
         pass
+    if not info["available"]:
+        vulkan_name, vulkan_error = vulkan.discover_gpu()
+        if vulkan_name:
+            info.update({"available": True, "name": vulkan_name, "vulkan": True})
+        elif vulkan_error:
+            info["vulkan"] = False
+            info["vulkan_diagnostic"] = vulkan_error
     info["model_variant"] = "C++ Generate + TRELLIS.2 FP8 Refine"
     info["recommended_resolution"] = 512 if info["vram_total_mb"] <= 8192 else 1024
     info["native_inference_ready"] = bool(info["available"] and info["torch_cuda_available"] and info["compute_capability"])
@@ -373,7 +380,7 @@ def _run_model_download(state: DownloadState) -> None:
             _download_log(state, line, min(94, max(5, parsed_progress)))
         return_code = process.wait()
         if return_code != 0:
-            hint = next((line for line in reversed(state.logs) if "Could not download" in line or "incomplete" in line or "not found" in line or "403 Forbidden" in line or "Cannot access gated repo" in line), "")
+            hint = next((line for line in reversed(state.logs) if line), "")
             raise RuntimeError(f"Model downloader exited with code {return_code}" + (f": {hint}" if hint else ""))
         state.status = "completed"
         _download_log(state, f"{state.model} is ready", 100)

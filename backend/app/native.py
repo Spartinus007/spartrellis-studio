@@ -56,6 +56,10 @@ def trellis_install_dir() -> Path:
     return configured_path("TRELLIS_CPP_DIR", ROOT / "vendor" / "trellis.cpp")
 
 
+def trellis_vulkan_install_dir() -> Path:
+    return ROOT / "studio-data" / "tools" / "trellis-cpp-vulkan"
+
+
 def trellis_model_dir() -> Path:
     return configured_path("TRELLIS_CPP_MODEL_DIR", ROOT / "studio-data" / "models" / "trellis-cpp")
 
@@ -142,13 +146,14 @@ def trellis_cli() -> Path | None:
     candidates = [Path(configured)] if configured else []
     install = trellis_install_dir()
     candidates += [install / "trellis-cli.exe", install / "bin" / "trellis-cli.exe", install / "trellis-server.exe", install / "bin" / "trellis-server.exe"]
+    candidates.append(trellis_vulkan_install_dir() / "trellis-server.exe")
     if install.exists():
         candidates += install.rglob("trellis-cli.exe")
         candidates += install.rglob("trellis-server.exe")
     found = shutil.which("trellis-cli")
     if found:
         candidates.append(Path(found))
-    return next((path.resolve() for path in candidates if path.exists()), None)
+    return next((path.resolve() for path in candidates if path.is_file()), None)
 
 
 def prepare_trellis_input(input_image: Path) -> bytes:
@@ -291,7 +296,7 @@ def blender_bake_retopology(source_glb: Path, remeshed_obj: Path, output_glb: Pa
 def run_trellis(input_image: Path, output_glb: Path, resolution: int, seed: int = 0, progress: Progress | None = None) -> dict[str, Any]:
     cli = trellis_cli()
     if cli is None:
-        raise RuntimeError("trellis.cpp CUDA runtime is not installed. Click Download models to install its Windows CUDA release.")
+        raise RuntimeError("trellis.cpp runtime is not installed. Click Download model to install the Windows Vulkan runtime.")
     missing = trellis_workflow_missing_files()
     if missing:
         raise RuntimeError("trellis.cpp model download is incomplete: " + ", ".join(path.name for path in missing))

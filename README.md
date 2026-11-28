@@ -8,7 +8,7 @@ Spartrellis Studio is a Windows-local workspace for taking a reference image thr
 
 | Workflow | Result | Prerequisites |
 | --- | --- | --- |
-| **Generate** | Image → geometry GLB through the native `trellis.cpp` CUDA worker | NVIDIA CUDA-capable GPU |
+| **Generate** | Image → geometry GLB through the native `trellis.cpp` CUDA or Vulkan worker | Compatible NVIDIA CUDA or Vulkan GPU, including AMD |
 | **Multi-view Generate** | Fuse 2–3 named front, left, and back references into a textured GLB with TRELLIS.2 FP8 | NVIDIA CUDA-capable GPU; TRELLIS.2 FP8 models |
 | **Refine** | Use one or 2–3 named views to refine mesh geometry and generate PBR textures with TRELLIS.2 FP8 | NVIDIA CUDA-capable GPU |
 | **Models** | Browse rotating previews of refined GLBs with file-size and polygon counts; reopen or download them | Modern browser |
@@ -23,7 +23,8 @@ The app runs its API locally at `127.0.0.1:8000` and its Vite UI locally at `127
 - Windows 10 or 11
 - Python 3.11 or 3.12
 - Node.js 20+ with npm
-- For **Generate** and **Refine**: NVIDIA GPU, current NVIDIA driver, and CUDA-compatible PyTorch. CPU-only machines can still use the UI and Rig + Animate workflow, but inference buttons return a clear CUDA requirement error.
+- For **single-image Generate**: a compatible GPU and current driver. A trellis.cpp CUDA installation is used if present; otherwise the Windows Vulkan runtime is downloaded automatically. AMD Vulkan support is not yet tested on an RX 7700 XT.
+- For **Multi-view Generate** and **Refine**: NVIDIA GPU, current NVIDIA driver, and CUDA-compatible PyTorch. Vulkan does not enable these FP8 workflows.
 - For **Texture Paint** and Blender-assisted conversion: Blender 4.2 or later.
 
 Disk space is required only when a model workflow is chosen in the UI: Generate downloads approximately 9.6 GB of geometry GGUFs; Refine downloads approximately 8.8 GB for its FP8 runtime and models. Keep additional working space for generated assets.
@@ -63,6 +64,8 @@ If an earlier studio API is still listening on port 8000, replace it with:
 ### Model downloads
 
 After the UI opens, use its **Download models** action in the Generate or Refine workflow. The project intentionally does not download model weights during installation. Downloads are stored below `studio-data/`, which is ignored by Git.
+
+For single-image Generate, the first download also installs the official Windows trellis.cpp Vulkan runtime when no existing trellis.cpp executable is found. The runtime archive is checksum-verified and kept separately under `studio-data/tools/trellis-cpp-vulkan`; existing installations are not overwritten. Vulkan GPU names can be detected without the Vulkan SDK, but VRAM usage is not reported for Vulkan devices. A detected GPU does not guarantee that its driver or available memory supports the model; try Fast mode first.
 
 Successful Refine jobs are automatically copied to the repository's `models/` folder and appear in the **Models** gallery. The gallery reads the associated mesh statistics from the local artifact library; generated model files are ignored by Git.
 

@@ -1,7 +1,11 @@
 import unittest
 import asyncio
+import hashlib
 import io
 import json
+import shutil
+import subprocess
+import zipfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -12,7 +16,7 @@ from PIL import Image
 from fastapi.testclient import TestClient
 
 from backend.app.main import Artifact, JobRequest, _store_refined_model, app, create_job, jobs
-from backend.app import native
+from backend.app import native, vulkan
 from backend import bootstrap
 from backend.workers import trellis2_fp8_worker
 
@@ -71,6 +75,86 @@ class ApiTests(unittest.TestCase):
         downloaded = {local for _, _, local in bootstrap.trellis_gguf_manifest()}
         required = {path.name for path in native.trellis_model_files()}
         self.assertEqual(downloaded, required)
+
+    def test_trellis_downloader_accepts_vulkan_without_nvidia(self):
+        with TemporaryDirectory() as directory:
+            model_root = Path(directory)
+
+            def create_models(root):
+                for _, _, name in bootstrap.trellis_gguf_manifest():
+                    (root / name).write_bytes(b"model")
+
+            with patch.object(bootstrap, "install_vulkan_runtime") as install, \
+                 patch.object(native, "trellis_model_dir", return_value=model_root), \
+                 patch.object(bootstrap, "download_model_files", side_effect=create_models):
+                bootstrap.download_trellis()
+            install.assert_called_once()
+            self.assertEqual(len(list(model_root.iterdir())), 7)
+
+    def test_vulkan_runtime_install_and_existing_runtime(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "release.zip"
+            with zipfile.ZipFile(source, "w") as archive:
+                for name in bootstrap.VULKAN_FILES:
+                    archive.writestr(name, b"runtime")
+            digest = hashlib.sha256(source.read_bytes()).hexdigest()
+            destination = root / "managed"
+            with patch.object(native, "trellis_cli", return_value=None), \
+                 patch.object(native, "trellis_vulkan_install_dir", return_value=destination), \
+                 patch.object(vulkan, "discover_gpu", return_value=("AMD Radeon RX 7700 XT", None)), \
+                 patch.object(bootstrap, "VULKAN_SHA256", digest), \
+                 patch.object(bootstrap, "download_release", side_effect=lambda url, target: shutil.copyfile(source, target)) as download, \
+                 patch.dict("os.environ", {"TRELLIS_CPP_EXE": "", "TRELLIS_CPP_DIR": ""}):
+                bootstrap.install_vulkan_runtime()
+                self.assertEqual({item.name for item in destination.iterdir()}, bootstrap.VULKAN_FILES)
+                self.assertEqual((destination / "trellis-server.exe").read_bytes(), b"runtime")
+                download.assert_called_once()
+
+            with patch.object(native, "trellis_cli", return_value=destination / "trellis-server.exe"), \
+                 patch.object(bootstrap, "download_release") as download:
+                bootstrap.install_vulkan_runtime()
+                download.assert_not_called()
+
+    def test_vulkan_runtime_rejects_bad_checksum(self):
+        with TemporaryDirectory() as directory:
+            destination = Path(directory) / "managed"
+            with patch.object(native, "trellis_cli", return_value=None), \
+                 patch.object(native, "trellis_vulkan_install_dir", return_value=destination), \
+                 patch.object(vulkan, "discover_gpu", return_value=("AMD Radeon", None)), \
+                 patch.object(bootstrap, "download_release", side_effect=lambda url, target: target.write_bytes(b"bad archive")), \
+                 patch.dict("os.environ", {"TRELLIS_CPP_EXE": "", "TRELLIS_CPP_DIR": ""}):
+                with self.assertRaisesRegex(RuntimeError, "checksum"):
+                    bootstrap.install_vulkan_runtime()
+            self.assertFalse(destination.exists())
+
+    def test_gpu_capabilities_fall_back_to_vulkan(self):
+        import torch
+        from backend.app.main import _gpu_info
+
+        with patch("backend.app.main.subprocess.run", side_effect=FileNotFoundError), \
+             patch.object(torch.cuda, "is_available", return_value=False), \
+             patch.object(vulkan, "discover_gpu", return_value=("AMD Radeon RX 7700 XT", None)):
+            gpu = _gpu_info()
+        self.assertTrue(gpu["available"])
+        self.assertTrue(gpu["vulkan"])
+        self.assertEqual(gpu["name"], "AMD Radeon RX 7700 XT")
+        self.assertFalse(gpu["cuda"])
+        self.assertFalse(gpu["native_inference_ready"])
+
+    def test_model_download_failure_keeps_actual_error(self):
+        from backend.app.main import DownloadState, _run_model_download
+
+        with TemporaryDirectory() as directory:
+            process = subprocess.CompletedProcess(args=[], returncode=1)
+            process.stdout = iter(["RuntimeError: No usable Vulkan GPU was detected.\n"])
+            process.wait = lambda: process.returncode
+            state = DownloadState(id="download", model="trellis-cpp")
+            with patch("backend.app.main.DOWNLOADS_DIR", Path(directory)), \
+                 patch("backend.app.main.subprocess.Popen", return_value=process):
+                _run_model_download(state)
+            self.assertEqual(state.status, "failed")
+            self.assertIn("No usable Vulkan GPU", state.error)
 
     def test_trellis_input_letterboxing_preserves_aspect_with_transparent_padding(self):
         with TemporaryDirectory() as directory:
