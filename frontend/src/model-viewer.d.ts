@@ -10,6 +10,7 @@ declare module 'react' {
         src?: string
         alt?: string
         loading?: 'auto' | 'lazy' | 'eager'
+        'auto-rotate'?: boolean
         exposure?: string
         'camera-controls'?: boolean
         'touch-action'?: string

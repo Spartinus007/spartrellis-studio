@@ -23,7 +23,7 @@ function WireframePreview({ src, onReady, onError }: { src: string; onReady: () 
     const camera = new THREE.PerspectiveCamera(35, 1, 0.01, 1000)
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true })
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
-    renderer.setClearColor(0x0b0d11, 1)
+    renderer.setClearColor(0xf4f5f7, 1)
     element.appendChild(renderer.domElement)
     const controls = new OrbitControls(camera, renderer.domElement)
     controls.enableDamping = true
@@ -31,8 +31,8 @@ function WireframePreview({ src, onReady, onError }: { src: string; onReady: () 
     controls.target.set(0, 0, 0)
     const key = new THREE.DirectionalLight(0xffffff, 1.5)
     key.position.set(3, 4, 5)
-    scene.add(key, new THREE.HemisphereLight(0xd7ddff, 0x151925, 1.6))
-    const grid = new THREE.GridHelper(8, 16, 0x293047, 0x1d2231)
+    scene.add(key, new THREE.HemisphereLight(0xfff2e6, 0xd8dce2, 1.6))
+    const grid = new THREE.GridHelper(8, 16, 0xe2a16c, 0xd9dde3)
     grid.position.y = -1.2
     scene.add(grid)
     let frame = 0
@@ -54,7 +54,7 @@ function WireframePreview({ src, onReady, onError }: { src: string; onReady: () 
       gltf.scene.traverse((node) => {
         if (!(node instanceof THREE.Mesh) || !node.geometry) return
         const wire = new THREE.WireframeGeometry(node.geometry)
-        const material = new THREE.LineBasicMaterial({ color: 0xa98cff, transparent: true, opacity: 0.94 })
+        const material = new THREE.LineBasicMaterial({ color: 0xe9853c, transparent: true, opacity: 0.94 })
         const segment = new THREE.LineSegments(wire, material)
         node.updateWorldMatrix(true, false)
         segment.applyMatrix4(node.matrixWorld)
@@ -113,7 +113,7 @@ export default function StudioViewport({ artifactId, artifactKind, artifactName,
         viewer.model?.materials.forEach((material) => {
           const pbr = material.pbrMetallicRoughness
           pbr.baseColorTexture?.setTexture(null)
-          pbr.setBaseColorFactor('#8f78ff')
+          pbr.setBaseColorFactor('#e9853c')
           pbr.setMetallicFactor(0.05)
           pbr.setRoughnessFactor(0.64)
         })

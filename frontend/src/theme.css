@@ -1,0 +1,1568 @@
+:root {
+  color-scheme: light;
+  color: #26313d;
+  background: #f4f6f8;
+  --bg: #f4f6f8;
+  --panel: #ffffff;
+  --panel-2: #f8f9fb;
+  --line: #e3e7ec;
+  --muted: #6d7886;
+  --faint: #929ba7;
+  --accent: #e97828;
+  --mint: #319778;
+  --orange: #d98230;
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+  font-synthesis: none;
+}
+
+html,
+body {
+  min-width: 0;
+  background: var(--bg);
+  color: #26313d;
+}
+
+body {
+  min-height: 100vh;
+}
+
+button,
+input,
+textarea {
+  font-family: inherit;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid #ee9a5d;
+  outline-offset: 2px;
+}
+
+.app-shell {
+  background:
+    radial-gradient(ellipse at 53% -22%, rgba(247, 190, 144, 0.2), transparent 46%),
+    #f4f6f8;
+}
+
+.topbar {
+  gap: 24px;
+  padding: 0 22px;
+  border-color: #e6e9ed;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 1px 0 rgba(27, 39, 51, 0.02);
+}
+
+.brand {
+  min-width: 200px;
+  gap: 11px;
+}
+
+.brand-mark {
+  display: flex;
+  flex: 0 0 36px;
+  align-items: flex-start;
+  justify-content: center;
+  overflow: hidden;
+  width: 36px;
+  height: 36px;
+  border: 1px solid rgba(255, 173, 77, 0.58);
+  border-radius: 11px;
+  background: radial-gradient(circle at 50% 36%, #3a3430, #17191d 72%);
+  box-shadow: 0 5px 14px rgba(224, 111, 36, 0.24);
+}
+
+.brand-mark img {
+  display: block;
+  flex: 0 0 52px;
+  width: 52px;
+  height: 52px;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.brand strong {
+  color: #27313c;
+  font-size: 17px;
+  font-weight: 760;
+  letter-spacing: -0.035em;
+}
+
+.brand span {
+  margin-top: 3px;
+  color: #8a929c;
+  font-family: inherit;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.13em;
+}
+
+.top-tabs {
+  gap: 2px;
+}
+
+.top-tab {
+  padding: 0 11px;
+  color: #78828e;
+  transition: color 150ms ease, background 150ms ease;
+}
+
+.top-tab:hover {
+  color: #3d4854;
+  background: #f8f8f8;
+}
+
+.top-tab.active {
+  color: #c65b16;
+}
+
+.top-tab.active:after {
+  height: 3px;
+  background: var(--accent);
+  box-shadow: 0 2px 8px rgba(233, 120, 40, 0.22);
+}
+
+.top-actions {
+  min-width: 205px;
+  gap: 10px;
+}
+
+.connection {
+  color: #687583;
+  font-size: 12px;
+}
+
+.status-dot.on,
+.live-dot {
+  background: #37a47e;
+  box-shadow: 0 0 0 3px rgba(55, 164, 126, 0.12);
+}
+
+.avatar {
+  width: 31px;
+  height: 31px;
+  color: #b75517;
+  background: #fff2e7;
+  border: 1px solid #f2d3ba;
+}
+
+.icon-button {
+  color: #75808d;
+}
+
+.icon-button:hover {
+  color: #343f4b;
+  background: #f1f3f5;
+}
+
+.theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 9px;
+  border: 1px solid #e3e7eb;
+  border-radius: 8px;
+  color: #596572;
+  background: #fff;
+  font-size: 11px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.theme-toggle:hover {
+  color: #b95718;
+  border-color: #edb184;
+  background: #fff8f2;
+}
+
+.subbar {
+  border-color: #e6e9ed;
+  background: rgba(255, 255, 255, 0.74);
+  color: #46515e;
+}
+
+.crumb-muted,
+.muted {
+  color: #87919d;
+}
+
+.memory {
+  color: #74808d;
+}
+
+.memory strong {
+  color: #3a4652;
+}
+
+.memory-track {
+  background: #e8ebef;
+}
+
+.memory-track i,
+.job-track i {
+  background: var(--mint);
+}
+
+.quiet-button {
+  color: #727e8b;
+}
+
+.quiet-button:hover {
+  color: #c75b17;
+}
+
+.workspace {
+  grid-template-columns: minmax(270px, 300px) minmax(0, 1fr) minmax(230px, 260px);
+}
+
+.control-panel,
+.inspector {
+  background: #fff;
+}
+
+.control-panel {
+  border-color: #e4e8ed;
+  box-shadow: 1px 0 10px rgba(30, 42, 54, 0.025);
+}
+
+.panel-heading h1 {
+  color: #27313d;
+}
+
+.eyebrow,
+.section-label {
+  color: #89939f;
+}
+
+.section-label {
+  color: #7f8a96;
+}
+
+.mode-switch {
+  background: #f2f4f6;
+  border-color: #e5e8ec;
+}
+
+.mode-switch button {
+  color: #75808c;
+}
+
+.mode-switch button.selected {
+  color: #b85215;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(27, 39, 51, 0.1), inset 0 0 0 1px #f0c6a7;
+}
+
+.mode-switch span {
+  color: #a1a9b2;
+}
+
+.upload-card {
+  color: #586573;
+  border-color: #e2b38f;
+  background: #fffaf6;
+}
+
+.upload-card:hover {
+  border-color: #e97828;
+  background: #fff5ec;
+}
+
+.upload-icon,
+.upload-preview {
+  color: #cf671f;
+  background: #ffead9;
+}
+
+.upload-card strong {
+  color: #313d49;
+}
+
+.upload-card span {
+  color: #87919c;
+}
+
+.upload-card.has-file {
+  border-color: #a6d3c3;
+  background: #f7fcf9;
+}
+
+.upload-card.has-file .upload-preview {
+  color: #319778;
+  background: #e2f3ec;
+}
+
+.multiview-image-slot {
+  margin-top: 10px;
+}
+
+.multiview-image-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.multiview-image-heading strong {
+  color: #475360;
+  font-size: 12px;
+}
+
+.multiview-image-heading span {
+  color: #89939e;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.multiview-image-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.multiview-image-actions .upload-card {
+  flex: 1;
+  min-width: 0;
+}
+
+.multiview-remove {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  display: grid;
+  place-items: center;
+  border: 1px solid #ead8cb;
+  border-radius: 8px;
+  color: #9b6846;
+  background: #fff;
+}
+
+.multiview-remove:hover {
+  color: #a63c3c;
+  border-color: #efcaca;
+  background: #fff4f3;
+}
+
+.multiview-count {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 14px;
+  padding: 9px 10px;
+  border: 1px solid #f0ddcd;
+  border-radius: 7px;
+  color: #a75b26;
+  background: #fff8f1;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.prompt-input,
+.color-row,
+.output-location,
+.retopo-repair-toggle {
+  color: #384551;
+  border-color: #e1e5e9;
+  background: #fafbfc;
+}
+
+.prompt-input {
+  color: #313d49;
+}
+
+.prompt-input::placeholder {
+  color: #9ba4ad;
+}
+
+.prompt-input:focus,
+.copilot-card textarea:focus {
+  border-color: #e59053;
+  box-shadow: 0 0 0 3px rgba(233, 120, 40, 0.1);
+}
+
+.option-row label,
+.range-row label {
+  color: #55616e;
+}
+
+.model-pill {
+  color: #b9581b;
+  background: #fff4e9;
+  border-color: #f2d0b5;
+}
+
+.segmented {
+  border-color: #e1e5e9;
+}
+
+.segmented button {
+  color: #727d89;
+  background: #f8f9fa;
+}
+
+.segmented button.selected {
+  color: #fff;
+  background: #df7025;
+}
+
+.info-line {
+  color: #7e8994;
+  border-color: #ebedf0;
+}
+
+.preset-grid button,
+.motion-list button {
+  color: #5e6a77;
+  background: #fafbfc;
+  border-color: #e5e8ec;
+}
+
+.preset-grid button:hover,
+.motion-list button:hover {
+  border-color: #edb184;
+  background: #fff8f2;
+}
+
+.preset-grid button.selected,
+.motion-list button.selected {
+  color: #a94e15;
+  border-color: #edb184;
+  background: #fff3e8;
+}
+
+.preset-grid small,
+.motion-list small {
+  color: #8a949f;
+}
+
+.range-row strong {
+  color: #c65d1c;
+}
+
+.range-row input,
+.retopo-repair-toggle input {
+  accent-color: var(--accent);
+}
+
+.dependency-card {
+  color: #45515d;
+  border-color: #f0d2bb;
+  background: #fff8f1;
+}
+
+.dependency-card.ok {
+  border-color: #c6e5d9;
+  background: #f2faf6;
+}
+
+.dependency-icon,
+.dependency-status {
+  color: #c76b29 !important;
+}
+
+.dependency-card.ok .dependency-icon,
+.dependency-card.ok .dependency-status {
+  color: #319778 !important;
+}
+
+.dependency-card span,
+.retopo-target-note {
+  color: #818b96;
+}
+
+.rig-features div {
+  color: #687583;
+}
+
+.rig-features svg {
+  color: #dc782e;
+}
+
+.color-row span {
+  color: #87919d;
+}
+
+.brush {
+  color: #75808c;
+  background: #f0f2f4;
+}
+
+.brush.selected {
+  color: #fff;
+  background: #df7025;
+}
+
+.brush-row span {
+  color: #77828e;
+}
+
+.copilot-card {
+  border-color: #efcfb7;
+  background: linear-gradient(145deg, #fff9f4, #fff);
+}
+
+.copilot-title {
+  color: #604832;
+}
+
+.copilot-icon {
+  color: #df792f;
+}
+
+.beta {
+  color: #c87942;
+}
+
+.copilot-card textarea {
+  color: #34414d;
+  border-color: #e7ddd5;
+  background: #fff;
+}
+
+.copilot-card textarea::placeholder,
+.copilot-note {
+  color: #92949a;
+}
+
+.copilot-button {
+  color: #fff;
+  background: #db6c20;
+}
+
+.copilot-button:hover {
+  background: #c95d16;
+}
+
+.error-box {
+  color: #a63838;
+  background: #fff4f3;
+  border-color: #f0c6c6;
+}
+
+.primary-action {
+  color: #fff;
+  background: linear-gradient(105deg, #e78334, #df681c);
+  box-shadow: 0 7px 18px rgba(219, 105, 27, 0.2);
+  transition: filter 150ms ease, transform 150ms ease, box-shadow 150ms ease;
+}
+
+.primary-action:hover:not(:disabled) {
+  filter: brightness(1.03);
+  transform: translateY(-1px);
+  box-shadow: 0 9px 22px rgba(219, 105, 27, 0.26);
+}
+
+.job-status {
+  border-color: #e3e7eb;
+  background: #f8f9fa;
+}
+
+.job-line {
+  color: #5f6b77;
+}
+
+.job-line strong {
+  color: #c65d1c;
+}
+
+.job-track {
+  background: #e5e8ec;
+}
+
+.job-track i {
+  background: var(--accent);
+}
+
+.job-status small {
+  color: #79848f;
+}
+
+.job-status.completed {
+  border-color: #c6e5d9;
+}
+
+.job-status.failed {
+  border-color: #f0c6c6;
+}
+
+.canvas-area {
+  background:
+    radial-gradient(ellipse at 52% 39%, #fff 0%, rgba(255, 255, 255, 0.94) 25%, transparent 70%),
+    linear-gradient(145deg, #f8f9fb, #eef1f4);
+}
+
+.model-preview,
+.wireframe-preview {
+  background: #f4f5f7;
+}
+
+.viewport-empty {
+  color: #818c97;
+}
+
+.viewport-badge,
+.tool-chip,
+.viewer-toolbar,
+.asset-chip,
+.viewport-import {
+  color: #586572;
+  border-color: #e1e5e9;
+  background: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 4px 14px rgba(31, 43, 55, 0.06);
+}
+
+.tool-chip.active,
+.viewer-toolbar button.active {
+  color: #b95718;
+  border-color: #efbd99;
+  background: #fff3e8;
+}
+
+.viewer-toolbar button {
+  color: #65717e;
+}
+
+.viewer-toolbar button:hover,
+.viewport-import:hover {
+  color: #b95718;
+  border-color: #e9a16d;
+  background: #fff8f2;
+}
+
+.viewer-divider {
+  background: #e4e7eb;
+}
+
+.asset-chip {
+  color: #43505d;
+}
+
+.asset-chip em {
+  color: #cf702c;
+}
+
+.viewport-hint {
+  color: #89939e;
+}
+
+.canvas-footer {
+  border-color: #e3e7eb;
+  background: rgba(255, 255, 255, 0.94);
+}
+
+.canvas-footer strong {
+  color: #2d3945;
+}
+
+.generation-time {
+  color: #6f7a86;
+}
+
+.secondary-button {
+  color: #586573;
+  border-color: #e0e4e8;
+  background: #fff;
+}
+
+.secondary-button:hover {
+  color: #b95718;
+  border-color: #e9b188;
+  background: #fff8f2;
+}
+
+.download-button,
+.download-model-button {
+  color: #fff;
+  border-color: #ce631c;
+  background: #dc6e22;
+}
+
+.download-button:hover,
+.download-model-button:hover:not(:disabled) {
+  background: #c95e17;
+}
+
+.inspector {
+  border-color: #e4e8ed;
+}
+
+.inspector-tabs {
+  border-color: #e7eaee;
+}
+
+.inspector-tabs button {
+  color: #7a8591;
+}
+
+.inspector-tabs button.selected {
+  color: #bf5719;
+}
+
+.inspector-tabs button.selected:after {
+  background: var(--accent);
+}
+
+.asset-icon {
+  color: #cd641f;
+  background: #fff0e3;
+}
+
+.inspector h2 {
+  color: #303c48;
+}
+
+.spec-grid {
+  border-color: #e4e8ec;
+  background: #e4e8ec;
+}
+
+.spec-grid div {
+  background: #fafbfc;
+}
+
+.spec-grid span {
+  color: #84909b;
+}
+
+.spec-grid strong {
+  color: #35414d;
+}
+
+.handoff {
+  border-color: #e5e8ec;
+}
+
+.handoff-row {
+  color: #7a8590;
+  border-color: #edf0f2;
+}
+
+.handoff-row.current {
+  color: #424e5a;
+}
+
+.handoff-number {
+  color: #838d98;
+  border-color: #dce1e6;
+}
+
+.handoff-number.done {
+  color: #278466;
+  border-color: #b9dfd0;
+  background: #eaf7f1;
+}
+
+.current-label {
+  color: #c65e1d;
+}
+
+.ready-label {
+  color: #319778;
+}
+
+.paint-canvas {
+  border-color: #e0e4e8;
+  background: #f4f5f7;
+}
+
+.model-requirement {
+  border-color: #f0cfb7;
+  background: linear-gradient(145deg, #fff7f0, #fff);
+}
+
+.model-requirement.ready {
+  border-color: #c6e5d9;
+  background: linear-gradient(145deg, #f1faf5, #fff);
+}
+
+.requirement-top strong {
+  color: #394550;
+}
+
+.requirement-state {
+  color: #b85a1d;
+}
+
+.model-requirement.ready .requirement-state {
+  color: #319778;
+}
+
+.model-requirement p {
+  color: #79848f;
+}
+
+.download-dock {
+  border-color: #e2e6ea;
+  background: rgba(255, 255, 255, 0.97);
+  box-shadow: 0 14px 36px rgba(33, 45, 57, 0.14);
+}
+
+.download-dock-title {
+  color: #394550;
+}
+
+.download-dock-title svg,
+.download-dock-title span {
+  color: #d66c25;
+}
+
+.download-item {
+  border-color: #edf0f2;
+}
+
+.download-item-line {
+  color: #5c6874;
+}
+
+.download-item-line strong {
+  color: #bb5a1b;
+}
+
+.download-track {
+  background: #e8ebee;
+}
+
+.download-track i {
+  background: linear-gradient(90deg, #e78334, #f3a568);
+}
+
+.download-track i.complete {
+  background: #39a27d;
+}
+
+.download-track i.failed {
+  background: #d95b55;
+}
+
+.download-item small,
+.right-download-progress small {
+  color: #838d97;
+}
+
+.right-download-progress {
+  border-color: #ecc5a7;
+  background: rgba(255, 250, 246, 0.98);
+  box-shadow: 0 12px 28px rgba(61, 46, 34, 0.12);
+}
+
+.retopo-options {
+  border-color: #e2e6ea;
+  background: #fff;
+}
+
+.retopo-options div {
+  color: #66727f;
+  border-color: #eceff2;
+}
+
+.retopo-options strong {
+  color: #b75a20;
+}
+
+.retopo-summary {
+  border-color: #f0d3be;
+  background: #fff7f0;
+}
+
+.retopo-summary span,
+.retopo-repair-toggle small {
+  color: #818c97;
+}
+
+.retopo-summary strong,
+.retopo-repair-toggle strong {
+  color: #505c68;
+}
+
+.retopo-repair-toggle.selected {
+  border-color: #edba96;
+  background: #fff5ed;
+}
+
+.generation-blocker {
+  background: rgba(255, 255, 255, 0.78);
+}
+
+.generation-blocker > div {
+  color: #b95b1e;
+}
+
+.generation-blocker svg {
+  color: #e78334;
+  filter: drop-shadow(0 0 14px rgba(226, 127, 53, 0.25));
+}
+
+.generation-blocker span {
+  color: #596572;
+}
+
+.generation-blocker strong {
+  color: #303b47;
+  text-shadow: none;
+}
+
+.cancel-task {
+  color: #a63c3c;
+  border-color: #efcaca;
+  background: #fff4f3;
+}
+
+.cancel-task:hover {
+  color: #8e2929;
+  border-color: #e8aaaa;
+  background: #ffeded;
+}
+
+.panel-footer {
+  border-color: #e7eaee;
+  background: rgba(255, 255, 255, 0.98);
+  box-shadow: 0 -8px 18px rgba(35, 46, 57, 0.035);
+}
+
+.output-location {
+  border-color: #e2e6ea;
+  background: #fafbfc;
+}
+
+.output-location span {
+  color: #697581;
+}
+
+.output-location button {
+  color: #b65719;
+  background: #fff0e3;
+}
+
+.rig-workspace {
+  background: #f4f6f8;
+}
+
+.rig-empty {
+  color: #6e7985;
+  background: radial-gradient(ellipse at center, #fff 0, #f1f3f5 72%);
+}
+
+.rig-empty svg {
+  color: #e17a30;
+}
+
+.rig-empty h1 {
+  color: #303b47;
+}
+
+.mesh2motion-frame {
+  background: #fff;
+}
+
+@media (max-width: 1260px) {
+  .topbar {
+    gap: 14px;
+    padding: 0 16px;
+  }
+
+  .brand {
+    min-width: 176px;
+  }
+
+  .top-tab {
+    padding: 0 8px;
+    font-size: 13px;
+  }
+
+  .top-actions {
+    min-width: 184px;
+  }
+
+  .workspace {
+    grid-template-columns: minmax(250px, 280px) minmax(0, 1fr) minmax(215px, 235px);
+  }
+}
+
+@media (max-width: 1040px) {
+  .connection {
+    font-size: 0;
+  }
+
+  .theme-toggle span {
+    display: none;
+  }
+
+  .theme-toggle {
+    width: 32px;
+    padding: 0;
+  }
+
+  .top-actions {
+    min-width: 82px;
+  }
+
+  .workspace {
+    grid-template-columns: minmax(235px, 260px) minmax(0, 1fr) 210px;
+  }
+
+  .subbar {
+    padding: 0 16px;
+  }
+
+  .memory-track {
+    width: 42px;
+  }
+}
+
+:root[data-theme="night"] {
+  color-scheme: dark;
+  color: #e5e9ec;
+  background: #111518;
+  --bg: #111518;
+  --panel: #171c20;
+  --panel-2: #20262c;
+  --line: #30383f;
+  --muted: #a0aab2;
+  --faint: #76828b;
+  --accent: #ed8137;
+  --mint: #42ad86;
+  --orange: #e4a260;
+  --text: #e5e9ec;
+  --surface: #1b2126;
+  --surface-raised: #22292f;
+  --surface-hover: #293137;
+}
+
+:root[data-theme="night"] body,
+:root[data-theme="night"] .app-shell {
+  color: var(--text);
+  background: var(--bg);
+}
+
+:root[data-theme="night"] .app-shell :where(*) {
+  color: var(--text);
+  border-color: var(--line);
+}
+
+:root[data-theme="night"] .app-shell {
+  background:
+    radial-gradient(ellipse at 53% -22%, rgba(222, 113, 45, 0.09), transparent 46%),
+    var(--bg);
+}
+
+:root[data-theme="night"] .topbar {
+  border-color: var(--line);
+  background: rgba(23, 28, 32, 0.96);
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.18);
+}
+
+:root[data-theme="night"] .subbar,
+:root[data-theme="night"] .control-panel,
+:root[data-theme="night"] .inspector,
+:root[data-theme="night"] .panel-footer {
+  background: var(--panel);
+}
+
+:root[data-theme="night"] .top-tab,
+:root[data-theme="night"] .connection,
+:root[data-theme="night"] .quiet-button,
+:root[data-theme="night"] .crumb-muted,
+:root[data-theme="night"] .muted,
+:root[data-theme="night"] .memory,
+:root[data-theme="night"] .eyebrow,
+:root[data-theme="night"] .section-label,
+:root[data-theme="night"] .upload-card span,
+:root[data-theme="night"] .multiview-image-heading span,
+:root[data-theme="night"] .option-row label,
+:root[data-theme="night"] .range-row label,
+:root[data-theme="night"] .preset-grid small,
+:root[data-theme="night"] .motion-list small,
+:root[data-theme="night"] .dependency-card span,
+:root[data-theme="night"] .retopo-target-note,
+:root[data-theme="night"] .rig-features div,
+:root[data-theme="night"] .brush-row span,
+:root[data-theme="night"] .copilot-note,
+:root[data-theme="night"] .job-line,
+:root[data-theme="night"] .job-status small,
+:root[data-theme="night"] .viewport-empty,
+:root[data-theme="night"] .viewport-hint,
+:root[data-theme="night"] .generation-time,
+:root[data-theme="night"] .inspector-tabs button,
+:root[data-theme="night"] .spec-grid span,
+:root[data-theme="night"] .handoff-row,
+:root[data-theme="night"] .handoff-number,
+:root[data-theme="night"] .model-requirement p,
+:root[data-theme="night"] .download-item-line,
+:root[data-theme="night"] .download-item small,
+:root[data-theme="night"] .right-download-progress small,
+:root[data-theme="night"] .download-dock-title,
+:root[data-theme="night"] .output-location span,
+:root[data-theme="night"] .retopo-summary span,
+:root[data-theme="night"] .retopo-repair-toggle small,
+:root[data-theme="night"] .rig-empty {
+  color: var(--muted);
+}
+
+:root[data-theme="night"] .top-tab:hover {
+  color: #f0d4bd;
+  background: var(--surface-hover);
+}
+
+:root[data-theme="night"] .brand strong,
+:root[data-theme="night"] .panel-heading h1,
+:root[data-theme="night"] .upload-card strong,
+:root[data-theme="night"] .prompt-input,
+:root[data-theme="night"] .copilot-card textarea,
+:root[data-theme="night"] .canvas-footer strong,
+:root[data-theme="night"] .asset-chip,
+:root[data-theme="night"] .inspector h2,
+:root[data-theme="night"] .spec-grid strong,
+:root[data-theme="night"] .handoff-row.current,
+:root[data-theme="night"] .requirement-top strong,
+:root[data-theme="night"] .download-dock-title,
+:root[data-theme="night"] .retopo-summary strong,
+:root[data-theme="night"] .retopo-repair-toggle strong,
+:root[data-theme="night"] .rig-empty h1 {
+  color: var(--text);
+}
+
+:root[data-theme="night"] .brand span,
+:root[data-theme="night"] .prompt-input::placeholder,
+:root[data-theme="night"] .copilot-card textarea::placeholder,
+:root[data-theme="night"] .copilot-note,
+:root[data-theme="night"] .color-row span {
+  color: var(--muted);
+}
+
+:root[data-theme="night"] .top-tab.active,
+:root[data-theme="night"] .range-row strong,
+:root[data-theme="night"] .model-pill,
+:root[data-theme="night"] .upload-icon,
+:root[data-theme="night"] .upload-preview,
+:root[data-theme="night"] .multiview-count,
+:root[data-theme="night"] .dependency-icon,
+:root[data-theme="night"] .dependency-status,
+:root[data-theme="night"] .rig-features svg,
+:root[data-theme="night"] .copilot-icon,
+:root[data-theme="night"] .beta,
+:root[data-theme="night"] .job-line strong,
+:root[data-theme="night"] .asset-chip em,
+:root[data-theme="night"] .inspector-tabs button.selected,
+:root[data-theme="night"] .asset-icon,
+:root[data-theme="night"] .current-label,
+:root[data-theme="night"] .ready-label,
+:root[data-theme="night"] .requirement-state,
+:root[data-theme="night"] .download-dock-title svg,
+:root[data-theme="night"] .download-dock-title span,
+:root[data-theme="night"] .download-item-line strong,
+:root[data-theme="night"] .retopo-options strong,
+:root[data-theme="night"] .output-location button,
+:root[data-theme="night"] .rig-empty svg {
+  color: #f29a59;
+}
+
+:root[data-theme="night"] .ready-label,
+:root[data-theme="night"] .dependency-card.ok .dependency-icon,
+:root[data-theme="night"] .dependency-card.ok .dependency-status,
+:root[data-theme="night"] .model-requirement.ready .requirement-state,
+:root[data-theme="night"] .handoff-number.done {
+  color: #69c49d;
+}
+
+:root[data-theme="night"] .theme-toggle,
+:root[data-theme="night"] .icon-button,
+:root[data-theme="night"] .avatar {
+  color: var(--text);
+  border-color: var(--line);
+  background: var(--surface);
+}
+
+:root[data-theme="night"] .theme-toggle:hover,
+:root[data-theme="night"] .icon-button:hover {
+  color: #ffc08f;
+  border-color: #9c5b32;
+  background: var(--surface-hover);
+}
+
+:root[data-theme="night"] .avatar {
+  color: #ffc08f;
+  border-color: #754729;
+  background: #302319;
+}
+
+:root[data-theme="night"] .mode-switch,
+:root[data-theme="night"] .segmented,
+:root[data-theme="night"] .job-status,
+:root[data-theme="night"] .retopo-options,
+:root[data-theme="night"] .handoff,
+:root[data-theme="night"] .download-item {
+  background: var(--surface);
+}
+
+:root[data-theme="night"] .mode-switch button,
+:root[data-theme="night"] .segmented button,
+:root[data-theme="night"] .preset-grid button,
+:root[data-theme="night"] .motion-list button,
+:root[data-theme="night"] .secondary-button,
+:root[data-theme="night"] .multiview-remove,
+:root[data-theme="night"] .brush {
+  color: var(--muted);
+  background: var(--surface-raised);
+}
+
+:root[data-theme="night"] .mode-switch button.selected {
+  color: #ffb77f;
+  background: #33271f;
+  box-shadow: inset 0 0 0 1px #70482d;
+}
+
+:root[data-theme="night"] .segmented button.selected,
+:root[data-theme="night"] .brush.selected,
+:root[data-theme="night"] .primary-action,
+:root[data-theme="night"] .download-button,
+:root[data-theme="night"] .download-model-button,
+:root[data-theme="night"] .copilot-button {
+  color: #fff;
+}
+
+:root[data-theme="night"] .segmented button.selected,
+:root[data-theme="night"] .brush.selected,
+:root[data-theme="night"] .output-location button {
+  background: #a95019;
+}
+
+:root[data-theme="night"] .upload-card {
+  color: var(--muted);
+  border-color: #67452f;
+  background: #211c18;
+}
+
+:root[data-theme="night"] .upload-card:hover {
+  border-color: #d77938;
+  background: #2b211a;
+}
+
+:root[data-theme="night"] .upload-icon,
+:root[data-theme="night"] .upload-preview {
+  background: #35251b;
+}
+
+:root[data-theme="night"] .upload-card.has-file {
+  border-color: #37664f;
+  background: #19241e;
+}
+
+:root[data-theme="night"] .upload-card.has-file .upload-preview {
+  color: #69c49d;
+  background: #20382c;
+}
+
+:root[data-theme="night"] .prompt-input,
+:root[data-theme="night"] .color-row,
+:root[data-theme="night"] .output-location,
+:root[data-theme="night"] .retopo-repair-toggle,
+:root[data-theme="night"] .copilot-card textarea,
+:root[data-theme="night"] .preset-grid button,
+:root[data-theme="night"] .motion-list button,
+:root[data-theme="night"] .secondary-button,
+:root[data-theme="night"] .multiview-remove,
+:root[data-theme="night"] .retopo-options,
+:root[data-theme="night"] .spec-grid div {
+  border-color: var(--line);
+  background: var(--surface);
+}
+
+:root[data-theme="night"] .prompt-input:focus,
+:root[data-theme="night"] .copilot-card textarea:focus {
+  border-color: #d77938;
+  box-shadow: 0 0 0 3px rgba(237, 129, 55, 0.16);
+}
+
+:root[data-theme="night"] .preset-grid button:hover,
+:root[data-theme="night"] .motion-list button:hover,
+:root[data-theme="night"] .secondary-button:hover,
+:root[data-theme="night"] .multiview-remove:hover {
+  color: #ffc08f;
+  border-color: #9c5b32;
+  background: #2a241f;
+}
+
+:root[data-theme="night"] .preset-grid button.selected,
+:root[data-theme="night"] .motion-list button.selected,
+:root[data-theme="night"] .retopo-repair-toggle.selected {
+  color: #ffc08f;
+  border-color: #754729;
+  background: #302319;
+}
+
+:root[data-theme="night"] .model-pill,
+:root[data-theme="night"] .multiview-count,
+:root[data-theme="night"] .dependency-card,
+:root[data-theme="night"] .retopo-summary,
+:root[data-theme="night"] .model-requirement {
+  border-color: #67452f;
+  background: #211c18;
+}
+
+:root[data-theme="night"] .dependency-card.ok,
+:root[data-theme="night"] .model-requirement.ready {
+  border-color: #37664f;
+  background: #19241e;
+}
+
+:root[data-theme="night"] .info-line {
+  color: var(--muted);
+  border-color: var(--line);
+}
+
+:root[data-theme="night"] .copilot-card {
+  border-color: #67452f;
+  background: linear-gradient(145deg, #211c18, var(--panel));
+}
+
+:root[data-theme="night"] .copilot-title {
+  color: #f0d4bd;
+}
+
+:root[data-theme="night"] .error-box,
+:root[data-theme="night"] .cancel-task {
+  color: #f3a4a0;
+  border-color: #75413e;
+  background: #2b1d1d;
+}
+
+:root[data-theme="night"] .primary-action {
+  background: linear-gradient(105deg, #ed8137, #c95f21);
+  box-shadow: 0 7px 18px rgba(201, 95, 33, 0.2);
+}
+
+:root[data-theme="night"] .primary-action:hover:not(:disabled) {
+  box-shadow: 0 9px 22px rgba(201, 95, 33, 0.3);
+}
+
+:root[data-theme="night"] .download-button,
+:root[data-theme="night"] .download-model-button,
+:root[data-theme="night"] .copilot-button {
+  border-color: #b75d27;
+  background: #a95019;
+}
+
+:root[data-theme="night"] .download-button:hover,
+:root[data-theme="night"] .download-model-button:hover:not(:disabled),
+:root[data-theme="night"] .copilot-button:hover {
+  background: #c26327;
+}
+
+:root[data-theme="night"] .canvas-area {
+  background:
+    radial-gradient(ellipse at 52% 39%, #242a30 0%, rgba(26, 31, 36, 0.94) 25%, transparent 70%),
+    linear-gradient(145deg, #171c20, #111518);
+}
+
+:root[data-theme="night"] .model-preview,
+:root[data-theme="night"] .wireframe-preview,
+:root[data-theme="night"] .paint-canvas {
+  background: #171c20;
+}
+
+:root[data-theme="night"] .viewport-badge,
+:root[data-theme="night"] .tool-chip,
+:root[data-theme="night"] .viewer-toolbar,
+:root[data-theme="night"] .asset-chip,
+:root[data-theme="night"] .viewport-import,
+:root[data-theme="night"] .canvas-footer {
+  border-color: var(--line);
+  background: rgba(27, 33, 38, 0.94);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.24);
+}
+
+:root[data-theme="night"] .tool-chip.active,
+:root[data-theme="night"] .viewer-toolbar button.active,
+:root[data-theme="night"] .viewer-toolbar button:hover,
+:root[data-theme="night"] .viewport-import:hover {
+  color: #ffb77f;
+  border-color: #754729;
+  background: #302319;
+}
+
+:root[data-theme="night"] .viewer-divider {
+  background: var(--line);
+}
+
+:root[data-theme="night"] .spec-grid {
+  border-color: var(--line);
+  background: var(--line);
+}
+
+:root[data-theme="night"] .handoff-number.done {
+  border-color: #37664f;
+  background: #20382c;
+}
+
+:root[data-theme="night"] .asset-icon {
+  background: #35251b;
+}
+
+:root[data-theme="night"] .right-download-progress {
+  border-color: #67452f;
+  background: rgba(33, 28, 24, 0.98);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35);
+}
+
+:root[data-theme="night"] .download-dock {
+  border-color: var(--line);
+  background: rgba(23, 28, 32, 0.98);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.35);
+}
+
+:root[data-theme="night"] .download-track,
+:root[data-theme="night"] .job-track,
+:root[data-theme="night"] .memory-track {
+  background: #30383f;
+}
+
+:root[data-theme="night"] .generation-blocker {
+  background: rgba(12, 15, 18, 0.82);
+}
+
+:root[data-theme="night"] .generation-blocker > div,
+:root[data-theme="night"] .generation-blocker svg {
+  color: #f29a59;
+}
+
+:root[data-theme="night"] .generation-blocker strong {
+  color: #f0f2f4;
+}
+
+:root[data-theme="night"] .rig-workspace {
+  background: var(--bg);
+}
+
+:root[data-theme="night"] .rig-empty {
+  background: radial-gradient(ellipse at center, #20262c 0, #111518 72%);
+}
+
+:root[data-theme="night"] .mesh2motion-frame {
+  background: var(--panel);
+}
+
+:root[data-theme="night"] .theme-toggle,
+:root[data-theme="night"] .topbar,
+:root[data-theme="night"] .subbar,
+:root[data-theme="night"] .control-panel,
+:root[data-theme="night"] .inspector,
+:root[data-theme="night"] .canvas-area,
+:root[data-theme="night"] .canvas-footer,
+:root[data-theme="night"] .download-dock,
+:root[data-theme="night"] .panel-footer {
+  transition: background-color 180ms ease, color 180ms ease, border-color 180ms ease;
+}
+
+@media (max-width: 860px) {
+  .topbar {
+    height: auto;
+    min-height: 66px;
+    flex-wrap: wrap;
+    gap: 0;
+    padding: 10px 14px 0;
+  }
+
+  .brand {
+    min-width: 0;
+  }
+
+  .top-actions {
+    min-width: 0;
+    margin-left: auto;
+  }
+
+  .top-tabs {
+    order: 3;
+    flex: 0 0 100%;
+    justify-content: flex-start;
+    height: 45px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .top-tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .top-tab {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+
+  .subbar {
+    height: auto;
+    min-height: 44px;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    padding: 10px 14px;
+  }
+
+  .subbar-right {
+    width: 100%;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .memory {
+    gap: 4px;
+  }
+
+  .memory strong,
+  .memory-track {
+    display: none;
+  }
+
+  .quiet-button {
+    margin-left: 0;
+    font-size: 12px;
+  }
+
+  .workspace {
+    height: auto;
+    min-height: 0;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(420px, 64vh) minmax(420px, 60vh) auto;
+  }
+
+  .control-panel {
+    grid-row: 1;
+    min-height: 0;
+    padding: 20px 18px 0;
+  }
+
+  .panel-heading {
+    margin-bottom: 16px;
+  }
+
+  .canvas-area {
+    grid-row: 2;
+    min-height: 420px;
+  }
+
+  .inspector {
+    grid-row: 3;
+    min-height: 400px;
+  }
+
+  .inspector-main {
+    overflow: visible;
+  }
+
+  .rig-workspace {
+    height: calc(100vh - 150px);
+    min-height: 420px;
+  }
+
+  .download-dock {
+    right: 12px;
+    bottom: 12px;
+    width: min(300px, calc(100vw - 24px));
+  }
+}

@@ -31,6 +31,7 @@ UPLOADS = DATA / "uploads"
 ARTIFACTS = DATA / "artifacts"
 JOBS_DIR = DATA / "jobs"
 DOWNLOADS_DIR = DATA / "downloads"
+MODELS_DIR = ROOT / "models"
 SETTINGS_PATH = DATA / "settings.json"
 for directory in (UPLOADS, ARTIFACTS, JOBS_DIR, DOWNLOADS_DIR):
     directory.mkdir(parents=True, exist_ok=True)
@@ -44,6 +45,10 @@ MAX_UPLOAD_BYTES = 100 * 1024 * 1024
 class JobRequest(BaseModel):
     kind: Literal["generate", "retopologize", "retopo", "paint-bake"]
     source_artifact_id: str | None = None
+    multi_view: bool = False
+    view_artifact_ids: dict[Literal["back", "left", "right"], str] = Field(default_factory=dict)
+    refine_multi_view: bool = False
+    refine_view_artifact_ids: dict[Literal["back", "left", "right"], str] = Field(default_factory=dict)
     # 768 is AISmith 3D's balanced export preset: it runs the native 1024
     # cascade, then creates a viewport-friendly PBR asset.
     resolution: Literal[512, 768, 1024] = 768
@@ -62,6 +67,20 @@ class Artifact(BaseModel):
     size_bytes: int
     created_at: float
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class ModelLibraryEntry(BaseModel):
+    id: str
+    name: str
+    file_name: str
+    size_bytes: int
+    triangles: int
+    created_at: float
+
+
+class ModelLibrary(BaseModel):
+    directory: str
+    models: list[ModelLibraryEntry]
 
 
 @dataclass
@@ -148,6 +167,26 @@ def _artifact_path(artifact_id: str) -> Path:
     return path
 
 
+def _inspect_model(path: Path) -> dict[str, Any]:
+    import trimesh
+
+    scene = trimesh.load(path, force="scene", process=False)
+    geometries = list(scene.geometry.values())
+    materials = {
+        id(getattr(getattr(mesh, "visual", None), "material", None))
+        for mesh in geometries
+        if getattr(getattr(mesh, "visual", None), "material", None) is not None
+    }
+    return {
+        "vertices": sum(len(mesh.vertices) for mesh in geometries),
+        "triangles": sum(len(mesh.faces) for mesh in geometries),
+        "materials": len(materials),
+        "meshes": len(geometries),
+        "format": path.suffix.lstrip(".").upper(),
+        "size_bytes": path.stat().st_size,
+    }
+
+
 def save_artifact(source: Path, *, name: str, kind: str, metadata: dict[str, Any] | None = None) -> Artifact:
     artifact_id = uuid.uuid4().hex
     suffix = source.suffix.lower() or ".bin"
@@ -165,6 +204,26 @@ def save_artifact(source: Path, *, name: str, kind: str, metadata: dict[str, Any
     )
     _write_json(ARTIFACTS / f"{artifact_id}.json", artifact.model_dump())
     return artifact
+
+
+def _store_refined_model(artifact: Artifact, source_name: str) -> None:
+    details = artifact.metadata.get("model_details")
+    if not isinstance(details, dict) or not isinstance(details.get("triangles"), int):
+        raise RuntimeError("Refined model details are missing; the model library copy was not created.")
+    MODELS_DIR.mkdir(parents=True, exist_ok=True)
+    source_stem = Path(source_name).stem or "Model"
+    file_name = f"{_safe_name(source_stem)}__{artifact.id}.glb"
+    destination = MODELS_DIR / file_name
+    try:
+        shutil.copy2(Path(artifact.path), destination)
+        artifact.metadata["model_library"] = {
+            "file_name": file_name,
+            "name": f"{source_stem} - Refined",
+        }
+        _write_json(ARTIFACTS / f"{artifact.id}.json", artifact.model_dump())
+    except OSError as exc:
+        destination.unlink(missing_ok=True)
+        raise RuntimeError(f"Could not save the refined model to {MODELS_DIR}: {exc}") from exc
 
 
 def read_artifact(artifact_id: str) -> Artifact:
@@ -428,11 +487,13 @@ def _run_trellis_refiner_download(state: DownloadState) -> None:
         models = runtime / "models"
         for index, repo in enumerate((
             "visualbruno/TRELLIS.2-4B-FP8",
-            "facebook/dinov3-vitl16-pretrain-lvd1689m",
         ), start=1):
-            state.file_name, state.file_index, state.file_count = repo, index, 2
-            _download_log(state, f"Downloading {repo}", 35 + index * 25)
+            state.file_name, state.file_index, state.file_count = repo, index, 1
+            _download_log(state, f"Downloading {repo}", 60)
             snapshot_download(repo_id=repo, local_dir=models / repo, local_dir_use_symlinks=False)
+        dino_dir = models / "facebook" / "dinov3-vitl16-pretrain-lvd1689m"
+        if not (dino_dir / "model.safetensors").is_file():
+            raise RuntimeError("The AISmith DINOv3 mirror is missing. Run AISmith-3D-Fixer again.")
         # The wrapper requires the sparse-structure decoder but not the full
         # 3-GB legacy TRELLIS-image-large repository.
         state.file_name, state.file_index, state.file_count = "TRELLIS-image-large decoder", 3, 3
@@ -486,7 +547,12 @@ async def _execute_job(job: JobState, request: JobRequest) -> None:
             return
         job.status = "running"
         _job_log(job, "Preparing native local worker", 5)
-        model_name = {"generate": "trellis-cpp", "retopologize": "trellis2-fp8", "retopo": "instant-meshes"}.get(request.kind)
+        model_name = (
+            "trellis2-fp8" if request.multi_view else "trellis-cpp"
+        ) if request.kind == "generate" else {
+            "retopologize": "trellis2-fp8",
+            "retopo": "instant-meshes",
+        }.get(request.kind)
         if model_name:
             await model_manager.acquire(model_name)
         if job.status == "cancelled":
@@ -504,9 +570,28 @@ async def _execute_job(job: JobState, request: JobRequest) -> None:
         if request.kind == "generate":
             if source is None or source.kind not in {"image", "png", "jpg", "jpeg", "webp"}:
                 raise ValueError("Generate requires a single uploaded image")
-            mode_name = "fast" if request.resolution == 512 else "high-detail"
-            _job_log(job, f"Selected alpha-aware C++ geometry workflow in {mode_name} mode", 12)
-            result = await asyncio.to_thread(native.run_trellis, Path(source.path), output, request.resolution, request.seed, lambda message: _job_log(job, message, _trellis_job_progress(message, job.progress)))
+            if request.multi_view:
+                views = {"front": source}
+                for direction, artifact_id in request.view_artifact_ids.items():
+                    image = read_artifact(artifact_id)
+                    if image.kind not in {"image", "png", "jpg", "jpeg", "webp"}:
+                        raise ValueError(f"The {direction} view must be an uploaded image.")
+                    views[direction] = image
+                metadata["source_image_artifact_ids"] = [image.id for image in views.values()]
+                metadata["view_directions"] = list(views)
+                _job_log(job, f"Selected TRELLIS.2 FP8 multi-view generation with {len(views)} views", 12)
+                result = await asyncio.to_thread(
+                    native.run_trellis_multiview,
+                    {direction: Path(image.path) for direction, image in views.items()},
+                    output,
+                    request.resolution,
+                    request.seed,
+                    lambda message: _job_log(job, message, min(94, max(18, job.progress + 4))),
+                )
+            else:
+                mode_name = "fast" if request.resolution == 512 else "high-detail"
+                _job_log(job, f"Selected alpha-aware C++ geometry workflow in {mode_name} mode", 12)
+                result = await asyncio.to_thread(native.run_trellis, Path(source.path), output, request.resolution, request.seed, lambda message: _job_log(job, message, _trellis_job_progress(message, job.progress)))
             metadata.update(result)
         elif source:
             _job_log(job, f"Loading {source.name} into the {request.kind} worker", 15)
@@ -525,10 +610,29 @@ async def _execute_job(job: JobState, request: JobRequest) -> None:
                 if not image_id:
                     raise ValueError("Refine & Reconstruct requires a reference image. Attach one for imported GLBs.")
                 image = read_artifact(image_id)
-                if image.kind != "image":
+                if image.kind not in {"image", "png", "jpg", "jpeg", "webp"}:
                     raise ValueError("The retained refinement reference is not an image artifact.")
                 metadata["source_image_artifact_id"] = image.id
-                metadata.update(await asyncio.to_thread(native.run_trellis_ai_refine, Path(source.path), Path(image.path), output, target_vertices, repair_holes, gpu_first, lambda message: _job_log(job, message, min(94, max(18, job.progress + 4)))))
+                refine_views = {"front": image}
+                if request.refine_multi_view:
+                    for direction, artifact_id in request.refine_view_artifact_ids.items():
+                        view = read_artifact(artifact_id)
+                        if view.kind not in {"image", "png", "jpg", "jpeg", "webp"}:
+                            raise ValueError(f"The {direction} refinement view is not an image artifact.")
+                        refine_views[direction] = view
+                    metadata["source_image_artifact_ids"] = [view.id for view in refine_views.values()]
+                    metadata["view_directions"] = list(refine_views)
+                metadata.update(await asyncio.to_thread(
+                    native.run_trellis_ai_refine,
+                    Path(source.path),
+                    Path(image.path),
+                    output,
+                    target_vertices,
+                    repair_holes,
+                    gpu_first,
+                    lambda message: _job_log(job, message, min(94, max(18, job.progress + 4))),
+                    view_images={direction: Path(view.path) for direction, view in refine_views.items() if direction != "front"} if request.refine_multi_view else None,
+                ))
             elif request.kind == "retopo":
                 target_vertices = request.target_vertices or request.target_faces
                 repair_holes = bool(request.settings.get("repair_holes", False))
@@ -543,7 +647,12 @@ async def _execute_job(job: JobState, request: JobRequest) -> None:
         _job_log(job, "Validating GLB artifact", 82)
         if not output.exists() or output.stat().st_size < 64:
             raise ValueError("Adapter did not produce a valid GLB")
-        artifact = save_artifact(output, name=f"{request.kind.title()} result", kind="glb", metadata=metadata)
+        if request.kind == "retopologize":
+            metadata["model_details"] = _inspect_model(output)
+        artifact_name = f"{Path(source.name).stem} - Refined.glb" if request.kind == "retopologize" and source else f"{request.kind.title()} result"
+        artifact = save_artifact(output, name=artifact_name, kind="glb", metadata=metadata)
+        if request.kind == "retopologize" and source:
+            _store_refined_model(artifact, source.name)
         output.unlink(missing_ok=True)
         job.output_artifact_id = artifact.id
         job.status = "completed"
@@ -620,11 +729,51 @@ async def upload_asset(file: UploadFile = File(...)) -> Artifact:
 
 @app.post("/api/jobs", response_model=JobState)
 async def create_job(request: JobRequest, background_tasks: BackgroundTasks) -> JobState:
-    if request.source_artifact_id:
-        read_artifact(request.source_artifact_id)
+    if len(request.view_artifact_ids) > 2:
+        raise HTTPException(status_code=400, detail="Multi-view generation supports up to three images total.")
+    if request.kind != "generate" and (request.multi_view or request.view_artifact_ids):
+        raise HTTPException(status_code=400, detail="Multi-view images are only supported for generation.")
+    if len(request.refine_view_artifact_ids) > 2:
+        raise HTTPException(status_code=400, detail="Multi-view Refine supports up to three images total.")
+    if request.kind != "retopologize" and (request.refine_multi_view or request.refine_view_artifact_ids):
+        raise HTTPException(status_code=400, detail="Multi-view refinement images are only supported for Refine.")
+    if request.refine_view_artifact_ids and not request.refine_multi_view:
+        raise HTTPException(status_code=400, detail="Set refine_multi_view when submitting additional refinement images.")
+    source = read_artifact(request.source_artifact_id) if request.source_artifact_id else None
+    if request.kind == "generate":
+        if source is None:
+            raise HTTPException(status_code=400, detail="Generate requires a front-view image.")
+        if source.kind not in {"image", "png", "jpg", "jpeg", "webp"}:
+            raise HTTPException(status_code=400, detail="Generate requires an uploaded image.")
+        if request.multi_view and not request.view_artifact_ids:
+            raise HTTPException(status_code=400, detail="Multi-view generation requires at least one additional view.")
+        if not request.multi_view and request.view_artifact_ids:
+            raise HTTPException(status_code=400, detail="Set multi_view when submitting additional view images.")
+        view_ids = list(request.view_artifact_ids.values())
+        if source.id in view_ids or len(set(view_ids)) != len(view_ids):
+            raise HTTPException(status_code=400, detail="Each view must use a different image.")
+        for direction, artifact_id in request.view_artifact_ids.items():
+            if read_artifact(artifact_id).kind not in {"image", "png", "jpg", "jpeg", "webp"}:
+                raise HTTPException(status_code=400, detail=f"The {direction} view must be an uploaded image.")
+    if request.kind == "retopologize" and request.refine_multi_view:
+        front_id = str(request.settings.get("refine_image_artifact_id") or "")
+        if not front_id:
+            raise HTTPException(status_code=400, detail="Multi-view Refine requires an uploaded front reference image.")
+        if not request.refine_view_artifact_ids:
+            raise HTTPException(status_code=400, detail="Multi-view Refine requires at least one additional view.")
+        view_ids = [front_id, *request.refine_view_artifact_ids.values()]
+        if len(set(view_ids)) != len(view_ids):
+            raise HTTPException(status_code=400, detail="Each refinement view must use a different image.")
+        if read_artifact(front_id).kind not in {"image", "png", "jpg", "jpeg", "webp"}:
+            raise HTTPException(status_code=400, detail="The front refinement view must be an uploaded image.")
+        for direction, artifact_id in request.refine_view_artifact_ids.items():
+            if read_artifact(artifact_id).kind not in {"image", "png", "jpg", "jpeg", "webp"}:
+                raise HTTPException(status_code=400, detail=f"The {direction} refinement view must be an uploaded image.")
     readiness = _model_readiness()
     if request.kind == "generate":
-        if not readiness["trellis_cpp_ready"]:
+        if request.multi_view and not readiness["trellis_refiner_ready"]:
+            raise HTTPException(status_code=409, detail="TRELLIS.2 FP8 is required for multi-view generation. Download it from Generate before starting.")
+        if not request.multi_view and not readiness["trellis_cpp_ready"]:
             raise HTTPException(status_code=409, detail="The trellis.cpp geometry workflow is not downloaded. Open Generate and download it before starting inference.")
     if request.kind == "retopologize" and not readiness["trellis_refiner_ready"]:
         raise HTTPException(status_code=409, detail="TRELLIS.2 FP8 Refine is not downloaded. Open Refine and download it before starting.")
@@ -761,6 +910,33 @@ async def download_artifact(artifact_id: str) -> FileResponse:
     return FileResponse(path, filename=artifact.name if Path(artifact.name).suffix else f"{artifact.name}.glb", media_type="model/gltf-binary")
 
 
+@app.get("/api/models", response_model=ModelLibrary)
+async def list_models() -> ModelLibrary:
+    library_root = MODELS_DIR.resolve()
+    models = []
+    if MODELS_DIR.is_dir():
+        for path in sorted(MODELS_DIR.glob("*.glb"), key=lambda item: item.stat().st_mtime, reverse=True):
+            artifact_id = path.stem.rsplit("__", 1)[-1]
+            if not re.fullmatch(r"[0-9a-f]{32}", artifact_id) or path.resolve().parent != library_root:
+                continue
+            artifact = read_artifact(artifact_id)
+            library_record = artifact.metadata.get("model_library")
+            if not isinstance(library_record, dict) or library_record.get("file_name") != path.name:
+                continue
+            details = artifact.metadata.get("model_details")
+            if not isinstance(details, dict) or not isinstance(details.get("triangles"), int):
+                raise RuntimeError(f"Triangle count is missing for library model {path.name}")
+            models.append(ModelLibraryEntry(
+                id=artifact.id,
+                name=str(library_record.get("name") or artifact.name),
+                file_name=path.name,
+                size_bytes=path.stat().st_size,
+                triangles=details["triangles"],
+                created_at=artifact.created_at,
+            ))
+    return ModelLibrary(directory=str(library_root), models=models)
+
+
 @app.get("/api/assets/{artifact_id}/details")
 async def asset_details(artifact_id: str) -> dict[str, Any]:
     """Read actual mesh counts from generated and uploaded GLB artifacts."""
@@ -769,23 +945,10 @@ async def asset_details(artifact_id: str) -> dict[str, Any]:
     if path.suffix.lower() not in {".glb", ".gltf"}:
         raise HTTPException(status_code=415, detail="Model details are available for GLB and glTF assets")
     try:
-        import trimesh
-
-        scene = trimesh.load(path, force="scene", process=False)
-        geometries = list(scene.geometry.values())
-        materials = {
-            id(getattr(getattr(mesh, "visual", None), "material", None))
-            for mesh in geometries
-            if getattr(getattr(mesh, "visual", None), "material", None) is not None
-        }
-        return {
-            "vertices": sum(len(mesh.vertices) for mesh in geometries),
-            "triangles": sum(len(mesh.faces) for mesh in geometries),
-            "materials": len(materials),
-            "meshes": len(geometries),
-            "format": path.suffix.lstrip(".").upper(),
-            "size_bytes": path.stat().st_size,
-        }
+        cached_details = artifact.metadata.get("model_details")
+        if isinstance(cached_details, dict):
+            return {**cached_details, "size_bytes": path.stat().st_size}
+        return _inspect_model(path)
     except Exception as exc:
         raise HTTPException(status_code=422, detail=f"Could not inspect this model: {exc}") from exc
 

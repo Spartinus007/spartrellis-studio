@@ -1,10 +1,16 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Activity, Box, Brush, ChevronRight, CircleHelp, Download, Film, FolderOpen, Gauge, ImagePlus, Layers3, LoaderCircle, MemoryStick, Paintbrush, Play, RefreshCw, RotateCcw, ScanLine, Settings2, Sparkles, Timer, Upload, UserRound, X } from 'lucide-react'
+import { Activity, Box, Brush, ChevronRight, CircleHelp, Download, Film, FolderOpen, Gauge, ImagePlus, Layers3, LoaderCircle, MemoryStick, Moon, Paintbrush, Play, RefreshCw, RotateCcw, ScanLine, Settings2, Sparkles, Sun, Timer, Upload, UserRound, X } from 'lucide-react'
 import StudioViewport from './StudioViewport'
+import spartrellisLogo from './assets/spartrellis-logo.png'
 
 const API = 'http://127.0.0.1:8000/api'
-type Tab = 'generate' | 'refine' | 'retopologize' | 'rig' | 'paint'
+type Tab = 'models' | 'generate' | 'refine' | 'retopologize' | 'rig' | 'paint'
 type Artifact = { id: string; name: string; kind: string; size_bytes: number; metadata?: Record<string, unknown> }
+type ModelLibraryEntry = { id: string; name: string; file_name: string; size_bytes: number; triangles: number; created_at: number }
+type ModelLibrary = { directory: string; models: ModelLibraryEntry[] }
+type GenerateMode = 'single' | 'multiview'
+type MultiViewDirection = 'left' | 'back'
+type ThemeMode = 'light' | 'night'
 type Capabilities = { gpu: { available: boolean; name: string; vram_total_mb: number; vram_used_mb: number; cuda: boolean; torch_cuda_available?: boolean; native_inference_ready?: boolean; model_variant: string; recommended_resolution: number }; ram: { total_mb: number; used_mb: number }; blender: { available: boolean }; models: Record<string, boolean>; diagnostics?: string[]; memory: { loaded_model: string | null }; output_directory?: string }
 type Job = { id: string; kind: string; status: string; progress: number; message: string; logs: string[]; warnings: string[]; output_artifact_id?: string | null; error?: string | null }
 type DownloadState = { id: string; model: string; status: string; progress: number; message: string; logs: string[]; error?: string | null; file_name?: string | null; file_index?: number; file_count?: number; file_bytes?: number; file_total_bytes?: number }
@@ -12,6 +18,7 @@ type PaintStroke = { x: number; y: number; radius: number; color: string; opacit
 type ModelDetails = { vertices: number; triangles: number; materials: number; meshes: number; format: string; size_bytes: number }
 
 const tabs: { id: Tab; label: string; icon: typeof Sparkles; kicker: string }[] = [
+  { id: 'models', label: 'Models', icon: Box, kicker: 'Refined model library' },
   { id: 'generate', label: 'Generate', icon: Sparkles, kicker: 'Image to 3D' },
   { id: 'refine', label: 'Refine', icon: Sparkles, kicker: 'Image-guided reconstruction' },
   { id: 'retopologize', label: 'Retopology', icon: ScanLine, kicker: 'Clean topology' },
@@ -24,15 +31,25 @@ async function upload(file: File): Promise<Artifact> { const form = new FormData
 
 function formatMb(mb: number) { return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb)} MB` }
 function formatDuration(milliseconds: number) { const seconds = Math.max(0, Math.floor(milliseconds / 1000)); return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}` }
+function formatFileSize(bytes: number) { return bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(2)} GB` : bytes >= 1024 ** 2 ? `${(bytes / 1024 ** 2).toFixed(2)} MB` : bytes >= 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${bytes} B` }
 
 export default function App() {
   const [tab, setTab] = useState<Tab>('generate')
+  const [theme, setTheme] = useState<ThemeMode>(() => {
+    const initialTheme = window.localStorage.getItem('spartrellis-theme') === 'night' ? 'night' : 'light'
+    document.documentElement.dataset.theme = initialTheme
+    return initialTheme
+  })
   const [caps, setCaps] = useState<Capabilities | null>(null)
   const [source, setSource] = useState<Artifact | null>(null)
   const [output, setOutput] = useState<Artifact | null>(null)
   const [job, setJob] = useState<Job | null>(null)
   // Default to 1024 (Fine mode); 512 maps to Coarse mode.
   const [resolution, setResolution] = useState<512 | 768 | 1024>(1024)
+  const [generationMode, setGenerationMode] = useState<GenerateMode>('single')
+  const [multiViewImages, setMultiViewImages] = useState<{ left: Artifact | null; back: Artifact | null }>({ left: null, back: null })
+  const [refineMode, setRefineMode] = useState<GenerateMode>('single')
+  const [refineViewImages, setRefineViewImages] = useState<{ left: Artifact | null; back: Artifact | null }>({ left: null, back: null })
   const [seed, setSeed] = useState(0)
   const [refineTargetVertices, setRefineTargetVertices] = useState(25000)
   const [refineRepairHoles, setRefineRepairHoles] = useState(false)
@@ -51,6 +68,10 @@ export default function App() {
   const [brushHardness, setBrushHardness] = useState(80)
   const [downloads, setDownloads] = useState<DownloadState[]>([])
   const [modelDetails, setModelDetails] = useState<ModelDetails | null>(null)
+  const [modelLibrary, setModelLibrary] = useState<ModelLibrary | null>(null)
+  const [modelLibraryLoading, setModelLibraryLoading] = useState(false)
+  const [modelLibraryError, setModelLibraryError] = useState('')
+  const [modelLibraryRefresh, setModelLibraryRefresh] = useState(0)
   const [generationStartedAt, setGenerationStartedAt] = useState<number | null>(null)
   const [generationElapsed, setGenerationElapsed] = useState(0)
   const [generationTime, setGenerationTime] = useState<number | null>(null)
@@ -64,18 +85,49 @@ export default function App() {
   const [retopoTime, setRetopoTime] = useState<number | null>(null)
   const [retopoPendingPreview, setRetopoPendingPreview] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
+  const multiViewFileRef = useRef<HTMLInputElement>(null)
+  const multiViewTargetRef = useRef<MultiViewDirection | null>(null)
+  const refineViewFileRef = useRef<HTMLInputElement>(null)
+  const refineViewTargetRef = useRef<MultiViewDirection | null>(null)
   const modelFileRef = useRef<HTMLInputElement>(null)
   const refineImageRef = useRef<HTMLInputElement>(null)
+  const completedJobRef = useRef<string | null>(null)
   const refineDefaultedAsset = useRef<string | null>(null)
   const retopoDefaultedAsset = useRef<string | null>(null)
   const displayAsset = output || source
   const activeSource = tab === 'generate' ? source : output || source
+  const multiViewCount = Number(Boolean(source)) + Number(Boolean(multiViewImages.left)) + Number(Boolean(multiViewImages.back))
+  const refineViewCount = Number(Boolean(refineImage)) + Number(Boolean(refineViewImages.left)) + Number(Boolean(refineViewImages.back))
  
   const refreshCaps = () => json<Capabilities>('/system/capabilities').then(setCaps).catch(() => setError('Start the Python worker on port 8000 to connect the local studio.'))
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+    window.localStorage.setItem('spartrellis-theme', theme)
+  }, [theme])
   useEffect(() => { refreshCaps(); const timer = window.setInterval(refreshCaps, 5000); return () => window.clearInterval(timer) }, [])
   useEffect(() => { const active = downloads.filter((item) => ['queued', 'running'].includes(item.status)); if (!active.length) return; const timer = window.setInterval(() => { Promise.all(active.map((item) => json<DownloadState>(`/downloads/${item.id}`))).then((fresh) => { setDownloads((current) => current.map((item) => fresh.find((next) => next.id === item.id) || item)); if (fresh.some((item) => item.status === 'completed')) refreshCaps() }).catch(() => undefined) }, 700); return () => window.clearInterval(timer) }, [downloads])
   useEffect(() => { if (!job || !['queued', 'running'].includes(job.status)) return; const timer = window.setInterval(() => json<Job>(`/jobs/${job.id}`).then(setJob).catch(() => undefined), 500); return () => window.clearInterval(timer) }, [job])
-  useEffect(() => { if (job?.status === 'completed' && job.output_artifact_id) { json<Artifact>(`/assets/${job.output_artifact_id}/download`, { method: 'HEAD' }).catch(() => undefined); setOutput({ id: job.output_artifact_id, name: `${job.kind} result.glb`, kind: 'glb', size_bytes: 0 }) } }, [job?.status])
+  useEffect(() => {
+    if (tab !== 'models') return
+    let active = true
+    setModelLibraryLoading(true)
+    setModelLibraryError('')
+    json<ModelLibrary>('/models')
+      .then((library) => { if (active) setModelLibrary(library) })
+      .catch((e) => { if (active) setModelLibraryError(e instanceof Error ? e.message : 'Could not load the model library') })
+      .finally(() => { if (active) setModelLibraryLoading(false) })
+    return () => { active = false }
+  }, [tab, job?.id, job?.status, modelLibraryRefresh])
+  useEffect(() => {
+    if (job?.status !== 'completed' || !job.output_artifact_id || completedJobRef.current === job.id) return
+    completedJobRef.current = job.id
+    json<Artifact>(`/assets/${job.output_artifact_id}/download`, { method: 'HEAD' }).catch(() => undefined)
+    setOutput({ id: job.output_artifact_id, name: `${job.kind} result.glb`, kind: 'glb', size_bytes: 0 })
+    if (job.kind === 'generate' && source) {
+      setRefineImage(source)
+      setRefineViewImages(generationMode === 'multiview' ? multiViewImages : { left: null, back: null })
+    }
+  }, [job?.status, job?.output_artifact_id, job?.kind, source, generationMode, multiViewImages])
   useEffect(() => { if (job?.kind === 'generate' && ['failed', 'cancelled'].includes(job?.status || '')) { setGenerationPendingPreview(false); setGenerationStartedAt(null) } }, [job?.kind, job?.status])
   useEffect(() => { if (!generationStartedAt || !generationPendingPreview) return; const timer = window.setInterval(() => setGenerationElapsed(Date.now() - generationStartedAt), 250); return () => window.clearInterval(timer) }, [generationStartedAt, generationPendingPreview])
   useEffect(() => { if (job?.kind === 'retopologize' && ['failed', 'cancelled'].includes(job?.status || '')) { setRefinePendingPreview(false); setRefineStartedAt(null) } }, [job?.kind, job?.status])
@@ -89,22 +141,44 @@ export default function App() {
   const gpuPercent = useMemo(() => caps?.gpu.vram_total_mb ? Math.min(100, (caps.gpu.vram_used_mb / caps.gpu.vram_total_mb) * 100) : 0, [caps])
   const ramPercent = useMemo(() => caps?.ram?.total_mb ? Math.min(100, (caps.ram.used_mb / caps.ram.total_mb) * 100) : 0, [caps])
   const activeTab = tabs.find((item) => item.id === tab)!
+  const generationActionLabel = tab === 'generate'
+    ? generationMode === 'single' ? 'Generate 3D asset' : !source ? 'Add a front view' : multiViewCount < 2 ? 'Add another view' : `Generate from ${multiViewCount} views`
+    : tab === 'refine' && refineMode === 'multiview'
+      ? !refineImage ? 'Add a front reference' : refineViewCount < 2 ? 'Add another reference view' : `Refine from ${refineViewCount} views`
+      : `Run ${activeTab.label}`
   const requiredDownload = useMemo(() => {
     if (!caps || tab === 'paint' || tab === 'rig') return null
     if (tab === 'generate') {
+      if (generationMode === 'multiview') {
+        return { name: 'trellis2', label: 'Multi-view generation model', ready: Boolean(caps.models.trellis_refiner_ready), detail: 'Multi-view generation uses TRELLIS.2 FP8. Download it once to fuse up to three named views.' }
+      }
       return { name: 'trellis-cpp', label: 'Generate model', ready: Boolean(caps.models.trellis_cpp_ready), detail: 'Download the model to generate 3D assets.' }
     }
     if (tab === 'refine') return { name: 'trellis2', label: 'Refine model', ready: Boolean(caps.models.trellis_refiner_ready), detail: 'Download the model to refine an asset.' }
     if (tab === 'retopologize') return { name: 'instant-meshes', label: 'Retopology engine', ready: Boolean(caps.models.instant_meshes_native), detail: 'Download the engine to retopologize an asset.' }
     return null
-  }, [caps, tab])
+  }, [caps, tab, generationMode])
   const chooseFile = async (file: File | undefined, target: 'input' | 'model' | 'refine-image' = 'input') => { if (!file) return; setError(''); try { const artifact = await upload(file); if (target === 'refine-image') setRefineImage(artifact); else if (target === 'input' && tab === 'generate') { setSource(artifact); setOutput(null) } else setOutput(artifact) } catch (e) { setError(e instanceof Error ? e.message : 'Upload failed') } }
+  const chooseMultiViewFile = async (file: File | undefined) => { const direction = multiViewTargetRef.current; if (!file || !direction) return; setError(''); try { const artifact = await upload(file); setMultiViewImages((current) => ({ ...current, [direction]: artifact })) } catch (e) { setError(e instanceof Error ? e.message : 'Upload failed') } }
+  const openMultiViewFile = (direction: MultiViewDirection) => { multiViewTargetRef.current = direction; multiViewFileRef.current?.click() }
+  const chooseRefineViewFile = async (file: File | undefined) => { const direction = refineViewTargetRef.current; if (!file || !direction) return; setError(''); try { const artifact = await upload(file); setRefineViewImages((current) => ({ ...current, [direction]: artifact })) } catch (e) { setError(e instanceof Error ? e.message : 'Upload failed') } }
+  const openRefineViewFile = (direction: MultiViewDirection) => { refineViewTargetRef.current = direction; refineViewFileRef.current?.click() }
   const runJob = async () => {
     setError(''); setBusy(true)
     try {
       const kind = tab === 'paint' ? 'paint-bake' : tab === 'refine' ? 'retopologize' : tab === 'retopologize' ? 'retopo' : tab
       const solverTargetVertices = tab === 'retopologize' ? Math.max(500, Math.round(retopoTargetVertices * 0.66)) : refineTargetVertices
-      const created = await json<Job>('/jobs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind, source_artifact_id: activeSource?.id, resolution, seed, target_vertices: solverTargetVertices, settings: { color: paintColor, roughness, metallic, strokes: paintStrokes, repair_holes: tab === 'retopologize' ? retopoRepairHoles : refineRepairHoles, gpu_first: gpuFirst, refine_image_artifact_id: refineImage?.id } }) })
+      const isMultiViewGeneration = tab === 'generate' && generationMode === 'multiview'
+      const isMultiViewRefine = tab === 'refine' && refineMode === 'multiview'
+      const viewArtifactIds = isMultiViewGeneration ? {
+        ...(multiViewImages.left ? { left: multiViewImages.left.id } : {}),
+        ...(multiViewImages.back ? { back: multiViewImages.back.id } : {}),
+      } : undefined
+      const refineViewArtifactIds = isMultiViewRefine ? {
+        ...(refineViewImages.left ? { left: refineViewImages.left.id } : {}),
+        ...(refineViewImages.back ? { back: refineViewImages.back.id } : {}),
+      } : undefined
+      const created = await json<Job>('/jobs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind, source_artifact_id: activeSource?.id, multi_view: isMultiViewGeneration, view_artifact_ids: viewArtifactIds, refine_multi_view: isMultiViewRefine, refine_view_artifact_ids: refineViewArtifactIds, resolution, seed, target_vertices: solverTargetVertices, settings: { color: paintColor, roughness, metallic, strokes: paintStrokes, repair_holes: tab === 'retopologize' ? retopoRepairHoles : refineRepairHoles, gpu_first: gpuFirst, refine_image_artifact_id: refineImage?.id } }) })
       if (kind === 'generate') { const started = Date.now(); setGenerationStartedAt(started); setGenerationElapsed(0); setGenerationTime(null); setGenerationPendingPreview(true) }
       if (kind === 'retopologize') { const started = Date.now(); setRefineStartedAt(started); setRefineElapsed(0); setRefineTime(null); setRefinePendingPreview(true) }
       if (kind === 'retopo') { const started = Date.now(); setRetopoStartedAt(started); setRetopoElapsed(0); setRetopoTime(null); setRetopoPendingPreview(true) }
@@ -114,6 +188,13 @@ export default function App() {
   const clearMemory = async () => { try { await json('/system/clear-memory', { method: 'POST' }); refreshCaps() } catch (e) { setError(e instanceof Error ? e.message : 'Memory cleanup failed') } }
   const clearRam = async () => { try { await json('/system/clear-ram', { method: 'POST' }); refreshCaps() } catch (e) { setError(e instanceof Error ? e.message : 'RAM cleanup failed') } }
   const cancelTask = async () => { if (!job || !['queued', 'running'].includes(job.status)) return; try { setJob(await json<Job>(`/jobs/${job.id}/cancel`, { method: 'POST' })) } catch (e) { setError(e instanceof Error ? e.message : 'Could not cancel task') } }
+  const openLibraryModel = (model: ModelLibraryEntry) => {
+    setOutput({ id: model.id, name: model.name, kind: 'glb', size_bytes: model.size_bytes })
+    setRefineImage(null)
+    setRefineViewImages({ left: null, back: null })
+    refineDefaultedAsset.current = null
+    setTab('refine')
+  }
   const openLocation = async () => { if (displayAsset) await json(`/assets/${displayAsset.id}/open-location`, { method: 'POST' }).catch((e) => setError(e.message)) }
   const chooseOutputLocation = async () => { try { await json('/system/output-location/select', { method: 'POST' }); refreshCaps() } catch (e) { setError(e instanceof Error ? e.message : 'Could not choose output location') } }
   const startDownload = async (requirement: { name: string; ready: boolean }) => { if (requirement.ready) return; setError(''); try { const state = await json<DownloadState>(`/models/${requirement.name}/download`, { method: 'POST' }); setDownloads((current) => current.some((item) => item.id === state.id) ? current : [...current, state]) } catch (e) { setError(e instanceof Error ? e.message : 'Could not start model download') } }
@@ -132,28 +213,30 @@ export default function App() {
 
   return <div className="app-shell">
     <header className="topbar">
-      <div className="brand"><div className="brand-mark"><Box size={19} /></div><div><strong>AISMITH 3D</strong><span>LOCAL 3D STUDIO</span></div></div>
+      <div className="brand"><div className="brand-mark"><img src={spartrellisLogo} alt="" aria-hidden="true" /></div><div><strong>Spartrellis</strong><span>STUDIO · 3D CREATION</span></div></div>
       <div className="top-tabs">{tabs.map(({ id, label, icon: Icon }) => <button className={`top-tab ${tab === id ? 'active' : ''}`} onClick={() => setTab(id)} key={id}><Icon size={15} />{label}</button>)}</div>
-      <div className="top-actions"><div className="connection"><span className={`status-dot ${caps ? 'on' : ''}`} /> {caps ? 'Local worker ready' : 'Connecting'}</div><button className="icon-button" title="Help"><CircleHelp size={17} /></button><button className="avatar">AK</button></div>
+      <div className="top-actions"><div className="connection"><span className={`status-dot ${caps ? 'on' : ''}`} /> {caps ? 'Local worker ready' : 'Connecting'}</div><button className="theme-toggle" type="button" aria-label="Toggle night mode" aria-pressed={theme === 'night'} title={`Switch to ${theme === 'light' ? 'night' : 'light'} mode`} onClick={() => setTheme((current) => current === 'light' ? 'night' : 'light')}>{theme === 'light' ? <Moon size={15} /> : <Sun size={15} />}<span>{theme === 'light' ? 'Night mode' : 'Light mode'}</span></button><button className="icon-button" title="Help"><CircleHelp size={17} /></button><button className="avatar">SS</button></div>
     </header>
     <div className="subbar"><div className="crumb"><span className="crumb-muted">Workspace</span><ChevronRight size={13} /><span>{activeTab.label}</span>{displayAsset && <><ChevronRight size={13} /><span className="crumb-muted">{displayAsset.name}</span></>}</div><div className="subbar-right"><div className="memory"><MemoryStick size={14} /><span>RAM</span><strong>{caps ? `${formatMb(caps.ram.used_mb)} / ${formatMb(caps.ram.total_mb)}` : '—'}</strong><div className="memory-track"><i className={ramPercent > 80 ? 'danger' : ramPercent > 55 ? 'warn' : ''} style={{ width: `${Math.max(5, ramPercent)}%` }} /></div></div><button className="quiet-button" onClick={clearRam}><RefreshCw size={13} /> Clear RAM</button><div className="memory"><MemoryStick size={14} /><span>VRAM</span><strong>{caps ? `${formatMb(caps.gpu.vram_used_mb)} / ${formatMb(caps.gpu.vram_total_mb)}` : '—'}</strong><div className="memory-track"><i className={gpuPercent > 80 ? 'danger' : gpuPercent > 55 ? 'warn' : ''} style={{ width: `${Math.max(5, gpuPercent)}%` }} /></div></div><button className="quiet-button" onClick={clearMemory}><RefreshCw size={13} /> Clear VRAM</button></div></div>
-    <input ref={fileRef} type="file" hidden accept={tab === 'generate' ? 'image/png,image/jpeg,image/webp' : tab === 'rig' ? '.glb,model/gltf-binary' : '.glb,.gltf,.fbx,.obj'} onChange={(e) => chooseFile(e.target.files?.[0], 'input')} />
-    <main className={tab === 'rig' ? 'rig-workspace' : 'workspace'}>
-      {tab === 'rig' ? <RigAnimateWorkspace source={activeSource} onUpload={() => fileRef.current?.click()} /> : <>
+    <input ref={fileRef} type="file" hidden accept={tab === 'generate' ? 'image/png,image/jpeg,image/webp' : tab === 'rig' ? '.glb,model/gltf-binary' : '.glb,.gltf,.fbx,.obj'} onChange={(e) => { const file = e.currentTarget.files?.[0]; e.currentTarget.value = ''; void chooseFile(file, 'input') }} />
+    <input ref={multiViewFileRef} type="file" hidden accept="image/png,image/jpeg,image/webp" onChange={(e) => { const file = e.currentTarget.files?.[0]; e.currentTarget.value = ''; void chooseMultiViewFile(file) }} />
+    <main className={tab === 'models' ? 'models-workspace' : tab === 'rig' ? 'rig-workspace' : 'workspace'}>
+      {tab === 'models' ? <ModelsWorkspace library={modelLibrary} loading={modelLibraryLoading} error={modelLibraryError} onRefresh={() => setModelLibraryRefresh((current) => current + 1)} onRefine={() => setTab('refine')} onOpenModel={openLibraryModel} /> : tab === 'rig' ? <RigAnimateWorkspace source={activeSource} onUpload={() => fileRef.current?.click()} /> : <>
       <aside className="control-panel">
         <div className="panel-heading"><div><div className="eyebrow">{activeTab.kicker}</div><h1>{activeTab.label}</h1></div><button className="icon-button"><Settings2 size={17} /></button></div>
         <div className="panel-scroll">
-          {tab === 'generate' && <GenerateControls resolution={resolution} setResolution={setResolution} seed={seed} setSeed={setSeed} caps={caps} source={source} outputDirectory={caps?.output_directory} onChooseOutput={chooseOutputLocation} onUpload={() => fileRef.current?.click()} />}
-        {tab === 'refine' && <AiRefineRetopoControls targetVertices={refineTargetVertices} setTargetVertices={setRefineTargetVertices} repairHoles={refineRepairHoles} setRepairHoles={setRefineRepairHoles} gpuFirst={gpuFirst} setGpuFirst={setGpuFirst} suggestedVertices={modelDetails ? (modelDetails.vertices > 120000 ? 120000 : Math.max(500, Math.round(modelDetails.vertices * 0.5))) : null} source={activeSource} refineImage={refineImage} onAttachImage={() => refineImageRef.current?.click()} onUpload={() => fileRef.current?.click()} />}
+          {tab === 'generate' && <GenerateControls resolution={resolution} setResolution={setResolution} seed={seed} setSeed={setSeed} source={source} outputDirectory={caps?.output_directory} mode={generationMode} setMode={setGenerationMode} leftView={multiViewImages.left} backView={multiViewImages.back} viewCount={multiViewCount} onChooseOutput={chooseOutputLocation} onUpload={() => fileRef.current?.click()} onUploadView={openMultiViewFile} onRemoveView={(direction) => setMultiViewImages((current) => ({ ...current, [direction]: null }))} />}
+        {tab === 'refine' && <AiRefineRetopoControls targetVertices={refineTargetVertices} setTargetVertices={setRefineTargetVertices} repairHoles={refineRepairHoles} setRepairHoles={setRefineRepairHoles} gpuFirst={gpuFirst} setGpuFirst={setGpuFirst} suggestedVertices={modelDetails ? (modelDetails.vertices > 120000 ? 120000 : Math.max(500, Math.round(modelDetails.vertices * 0.5))) : null} source={activeSource} refineImage={refineImage} mode={refineMode} setMode={setRefineMode} leftView={refineViewImages.left} backView={refineViewImages.back} viewCount={refineViewCount} onAttachImage={() => refineImageRef.current?.click()} onUploadView={openRefineViewFile} onRemoveView={(direction) => setRefineViewImages((current) => ({ ...current, [direction]: null }))} onUpload={() => fileRef.current?.click()} />}
         {tab === 'retopologize' && <InstantRetopoControls targetVertices={retopoTargetVertices} setTargetVertices={setRetopoTargetVertices} repairHoles={retopoRepairHoles} setRepairHoles={setRetopoRepairHoles} suggestedVertices={modelDetails ? (modelDetails.vertices > 120000 ? 120000 : Math.max(500, Math.round(modelDetails.vertices * 0.5))) : null} source={activeSource} onUpload={() => fileRef.current?.click()} />}
         {tab === 'paint' && <PaintControls color={paintColor} setColor={setPaintColor} roughness={roughness} setRoughness={setRoughness} metallic={metallic} setMetallic={setMetallic} brushSize={brushSize} setBrushSize={setBrushSize} brushOpacity={brushOpacity} setBrushOpacity={setBrushOpacity} brushHardness={brushHardness} setBrushHardness={setBrushHardness} strokes={paintStrokes} setStrokes={setPaintStrokes} source={activeSource} onUpload={() => fileRef.current?.click()} />}
           <input ref={modelFileRef} type="file" hidden accept=".glb,model/gltf-binary" onChange={(e) => chooseFile(e.target.files?.[0], 'model')} />
-          <input ref={refineImageRef} type="file" hidden accept="image/png,image/jpeg,image/webp" onChange={(e) => chooseFile(e.target.files?.[0], 'refine-image')} />
+          <input ref={refineImageRef} type="file" hidden accept="image/png,image/jpeg,image/webp" onChange={(e) => { const file = e.currentTarget.files?.[0]; e.currentTarget.value = ''; void chooseFile(file, 'refine-image') }} />
+          <input ref={refineViewFileRef} type="file" hidden accept="image/png,image/jpeg,image/webp" onChange={(e) => { const file = e.currentTarget.files?.[0]; e.currentTarget.value = ''; void chooseRefineViewFile(file) }} />
         </div>
         <div className="panel-footer">
         {error && <div className="error-box"><X size={14} />{error}</div>}
         {!error && tab !== 'generate' && caps?.diagnostics?.[0] && <div className="info-line"><Settings2 size={14} /> {caps.diagnostics[0]}</div>}
-        <button className="primary-action" onClick={runJob} disabled={busy || !activeSource}>{busy ? <LoaderCircle className="spin" size={17} /> : <Play size={17} fill="currentColor" />}{busy ? 'Starting…' : tab === 'generate' ? 'Generate 3D asset' : `Run ${activeTab.label}`}</button>
+        <button className="primary-action" onClick={runJob} disabled={busy || !activeSource || (tab === 'generate' && generationMode === 'multiview' && multiViewCount < 2) || (tab === 'refine' && refineMode === 'multiview' && (!refineImage || refineViewCount < 2))}>{busy ? <LoaderCircle className="spin" size={17} /> : <Play size={17} fill="currentColor" />}{busy ? 'Starting…' : generationActionLabel}</button>
         {job && <div className={`job-status ${job.status}`}><div className="job-line"><Activity size={14} /><span>{job.message}</span><strong>{job.progress}%</strong></div><div className="job-track"><i style={{ width: `${job.progress}%` }} /></div>{job.warnings?.[0] && <small>{job.warnings[0]}</small>}</div>}
         </div>
       </aside>
@@ -171,7 +254,79 @@ function UploadCard({ source, onUpload, label = 'Upload model', hint = 'GLB, GLT
 function SectionLabel({ children }: { children: ReactNode }) { return <div className="section-label">{children}</div> }
 function DownloadProgress({ download }: { download: DownloadState }) { const bytes = download.file_total_bytes ? `${formatMb((download.file_bytes || 0) / 1024 / 1024)} / ${formatMb(download.file_total_bytes / 1024 / 1024)}` : ''; return <div className="right-download-progress"><div className="download-item-line"><span>Downloading</span><strong>{download.progress}%</strong></div><div className="download-track"><i style={{ width: `${Math.max(4, download.progress)}%` }} /></div><small>{download.file_name ? `${download.file_name} · ${bytes}` : download.message}</small></div> }
 function AssetInspector({ asset, details, requirement, downloads, onDownload }: { asset: Artifact | null; details: ModelDetails | null; requirement: { name: string; label: string; ready: boolean; detail: string } | null; downloads: DownloadState[]; onDownload: () => void }) { const value = (number?: number) => number === undefined ? '—' : number.toLocaleString(); const activeDownload = requirement ? downloads.find((item) => item.model === requirement.name && ['queued', 'running'].includes(item.status)) : undefined; return <aside className="inspector"><div className="inspector-body inspector-main"><div className="asset-icon"><Box size={23} /></div><h2>{asset ? asset.name.replace(/\.glb$/i, '') : 'Untitled asset'}</h2><p className="muted">{asset ? details ? 'Read from the loaded model' : 'Reading model details…' : 'Generate or import a GLB to inspect it here.'}</p><div className="spec-grid"><div><span>Vertices</span><strong>{value(details?.vertices)}</strong></div><div><span>Triangles</span><strong>{value(details?.triangles)}</strong></div><div><span>Materials</span><strong>{value(details?.materials)}</strong></div><div><span>Meshes</span><strong>{value(details?.meshes)}</strong></div><div><span>Format</span><strong>{details?.format || '—'}</strong></div><div><span>File size</span><strong>{details ? formatMb(details.size_bytes / 1024 / 1024) : '—'}</strong></div></div></div>{activeDownload && <div className="inspector-download-area"><DownloadProgress download={activeDownload} /></div>}{requirement && <div className="right-download-slot"><ModelRequirement requirement={requirement} onDownload={onDownload} downloading={false} loaded={false} /></div>}</aside> }
-function GenerateControls({ resolution, setResolution, seed, setSeed, source, outputDirectory, onChooseOutput, onUpload }: { resolution: 512 | 768 | 1024; setResolution: (v: 512 | 768 | 1024) => void; seed: number; setSeed: (v: number) => void; caps: Capabilities | null; source: Artifact | null; outputDirectory?: string; onChooseOutput: () => void; onUpload: () => void }) { return <><div className="mode-switch"><button className="selected"><ImagePlus size={14} /> Image to 3D</button><button disabled><Layers3 size={14} /> Multi-view <span>soon</span></button></div><SectionLabel>Source image</SectionLabel><UploadCard source={source} onUpload={onUpload} label="Upload reference image" /><SectionLabel>Output folder</SectionLabel><div className="output-location"><span title={outputDirectory}>{outputDirectory || 'AISmith 3D artifact cache'}</span><button onClick={onChooseOutput}>Choose…</button></div><div className="option-row"><label>Detail level</label><div className="segmented"><button className={resolution === 512 ? 'selected' : ''} onClick={() => setResolution(512)}>Fast</button><button className={resolution === 1024 || resolution === 768 ? 'selected' : ''} onClick={() => setResolution(1024)}>High detail</button></div></div><div className="option-row"><label>Seed</label><input type="number" min="0" max="2147483647" value={seed} onChange={(event) => setSeed(Math.max(0, Math.min(2147483647, Number(event.target.value) || 0)))} /></div><div className="info-line"><Gauge size={14} /> Same seed, same result.</div></> }
+function GenerateControls({ resolution, setResolution, seed, setSeed, source, outputDirectory, mode, setMode, leftView, backView, viewCount, onChooseOutput, onUpload, onUploadView, onRemoveView }: { resolution: 512 | 768 | 1024; setResolution: (v: 512 | 768 | 1024) => void; seed: number; setSeed: (v: number) => void; source: Artifact | null; outputDirectory?: string; mode: GenerateMode; setMode: (mode: GenerateMode) => void; leftView: Artifact | null; backView: Artifact | null; viewCount: number; onChooseOutput: () => void; onUpload: () => void; onUploadView: (direction: MultiViewDirection) => void; onRemoveView: (direction: MultiViewDirection) => void }) {
+  return <>
+    <div className="mode-switch">
+      <button className={mode === 'single' ? 'selected' : ''} onClick={() => setMode('single')}><ImagePlus size={14} /> Single image</button>
+      <button className={mode === 'multiview' ? 'selected' : ''} onClick={() => setMode('multiview')}><Layers3 size={14} /> Multi-view</button>
+    </div>
+    {mode === 'single' ? <>
+      <SectionLabel>Source image</SectionLabel>
+      <UploadCard source={source} onUpload={onUpload} label="Upload reference image" hint="PNG, JPG or WebP" />
+    </> : <>
+      <SectionLabel>Front view · required</SectionLabel>
+      <UploadCard source={source} onUpload={onUpload} label="Upload front view" hint="PNG, JPG or WebP" />
+      <SectionLabel>Additional perspectives</SectionLabel>
+      <MultiViewImageSlot label="Left side view" image={leftView} onUpload={() => onUploadView('left')} onRemove={() => onRemoveView('left')} />
+      <MultiViewImageSlot label="Back view" image={backView} onUpload={() => onUploadView('back')} onRemove={() => onRemoveView('back')} />
+      <div className="multiview-count"><Layers3 size={14} /> {viewCount} of 3 views selected</div>
+      <div className="info-line"><Sparkles size={14} /> Use the same object and framing. Label each photo with its matching direction; more views help resolve hidden geometry.</div>
+    </>}
+    <SectionLabel>Output folder</SectionLabel>
+    <div className="output-location"><span title={outputDirectory}>{outputDirectory || 'Spartrellis Studio artifact cache'}</span><button onClick={onChooseOutput}>Choose…</button></div>
+    <div className="option-row"><label>Detail level</label><div className="segmented"><button className={resolution === 512 ? 'selected' : ''} onClick={() => setResolution(512)}>Fast</button><button className={resolution === 1024 || resolution === 768 ? 'selected' : ''} onClick={() => setResolution(1024)}>High detail</button></div></div>
+    <div className="option-row"><label>Seed</label><input type="number" min="0" max="2147483647" value={seed} onChange={(event) => setSeed(Math.max(0, Math.min(2147483647, Number(event.target.value) || 0)))} /></div>
+    <div className="info-line"><Gauge size={14} /> Same seed, same result.</div>
+  </>
+}
+
+function MultiViewImageSlot({ label, image, onUpload, onRemove }: { label: string; image: Artifact | null; onUpload: () => void; onRemove: () => void }) {
+  return <div className="multiview-image-slot">
+    <div className="multiview-image-heading"><strong>{label}</strong><span>{image ? 'Added' : 'Optional'}</span></div>
+    <div className="multiview-image-actions">
+      <UploadCard source={image} onUpload={onUpload} label={`Add ${label.toLowerCase()}`} hint="PNG, JPG or WebP" />
+      {image && <button className="multiview-remove" onClick={onRemove} aria-label={`Remove ${label}`} title={`Remove ${label}`}><X size={15} /></button>}
+    </div>
+  </div>
+}
+
+function ModelsWorkspace({ library, loading, error, onRefresh, onRefine, onOpenModel }: { library: ModelLibrary | null; loading: boolean; error: string; onRefresh: () => void; onRefine: () => void; onOpenModel: (model: ModelLibraryEntry) => void }) {
+  const models = library?.models ?? []
+  return <section className="models-page">
+    <header className="models-heading">
+      <div>
+        <div className="eyebrow">Your refined collection</div>
+        <h1>Models</h1>
+        <p>Every successful Refine is saved here, ready to preview, revisit, and download.</p>
+        <div className="models-location"><FolderOpen size={14} /><span>Library folder</span><code>{library?.directory ?? 'models'}</code></div>
+      </div>
+      <button className="secondary-button models-refresh" type="button" onClick={onRefresh} disabled={loading}><RefreshCw className={loading ? 'spin' : ''} size={15} /> Refresh library</button>
+    </header>
+    {error && library && <div className="models-error" role="status">{error} <button type="button" onClick={onRefresh}>Try again</button></div>}
+    {loading && !library ? <div className="models-message"><LoaderCircle className="spin" size={22} /><strong>Loading your models…</strong></div>
+      : error && !library ? <div className="models-message models-error-state" role="alert"><Box size={25} /><strong>Could not load the model library</strong><p>{error}</p><button className="secondary-button" type="button" onClick={onRefresh}>Try again</button></div>
+        : models.length > 0 ? <div className="models-grid">{models.map((model) => <article className="models-card" key={model.id}>
+          <div className="models-preview">
+            <div className="models-index"><span>REFINED MODEL</span><time>{new Date(model.created_at * 1000).toLocaleDateString()}</time></div>
+            <model-viewer src={`${API}/assets/${model.id}/download`} alt={`Rotating preview of ${model.name}`} loading="lazy" camera-controls auto-rotate interaction-prompt="none" shadow-intensity="0.8" exposure="1" />
+            <span className="models-preview-hint"><RotateCcw size={12} /> Drag to explore</span>
+          </div>
+          <div className="models-card-content">
+            <h2 title={model.name}>{model.name}</h2>
+            <div className="models-card-stats">
+              <div><span>File size</span><strong title={`${model.size_bytes.toLocaleString()} bytes`}>{formatFileSize(model.size_bytes)}</strong></div>
+              <div><span>Polygons</span><strong>{model.triangles.toLocaleString()}</strong></div>
+            </div>
+            <div className="models-card-actions">
+              <button className="secondary-button" type="button" onClick={() => onOpenModel(model)}><Box size={14} /> Open in Refine</button>
+              <a className="models-download" href={`${API}/assets/${model.id}/download`} download={model.file_name}><Download size={14} /> Download</a>
+            </div>
+          </div>
+        </article>)}</div>
+          : !loading && !error && <div className="models-message models-empty"><div className="models-empty-icon"><Box size={26} /></div><strong>No refined models yet</strong><p>Once a Refine job completes, its GLB appears here automatically.</p><button className="primary-action" type="button" onClick={onRefine}><Sparkles size={15} /> Go to Refine</button></div>}
+  </section>
+}
+
 function RetopoControls({ targetVertices, setTargetVertices, repairHoles, setRepairHoles, method, setMethod, source, onUpload }: { targetVertices: number; setTargetVertices: (v: number) => void; repairHoles: boolean; setRepairHoles: (value: boolean) => void; method: 'instant-meshes' | 'ai-refine'; setMethod: (value: 'instant-meshes' | 'ai-refine') => void; source: Artifact | null; onUpload: () => void }) { return <><SectionLabel>Source model</SectionLabel><UploadCard source={source} onUpload={onUpload} /><SectionLabel>Method</SectionLabel><div className="segmented"><button className={method === 'instant-meshes' ? 'selected' : ''} onClick={() => setMethod('instant-meshes')}>Instant Meshes</button><button className={method === 'ai-refine' ? 'selected' : ''} onClick={() => setMethod('ai-refine')}>AI Refine</button></div>{method === 'ai-refine' && <div className="info-line"><Sparkles size={14} /> Uses the original Generate image to restore geometry before extracting the requested quad topology.</div>}<SectionLabel>{method === 'ai-refine' ? 'AI Refine + Instant Meshes' : 'Instant Meshes configuration'}</SectionLabel><div className="retopo-options"><div><span>Remesh as</span><strong>Quad-dominant (4/4)</strong></div><div><span>Extrinsic</span><strong>Enabled</strong></div><div><span>Align to boundaries</span><strong>Enabled</strong></div><div><span>Smoothing</span><strong>0 iterations</strong></div></div><div className="range-row"><label>Target vertex count <strong>{targetVertices.toLocaleString()}</strong></label><input type="range" min="500" max={Math.max(200000, targetVertices)} step="500" value={targetVertices} onChange={(e) => setTargetVertices(Number(e.target.value))} /></div><div className="retopo-target-note">The resulting vertex count may vary slightly after the full export process.</div>{method === 'instant-meshes' && <label className={`retopo-repair-toggle ${repairHoles ? 'selected' : ''}`}><input type="checkbox" checked={repairHoles} onChange={(event) => setRepairHoles(event.target.checked)} /><span><strong>Repair holes</strong><small>Use MeshFix after retopology to repair holes and self-intersections. Repair patches may contain triangles.</small></span></label>}<div className="retopo-summary"><span>Solver stages</span><strong>{method === 'ai-refine' ? 'Image refine → quad reconstruction → extract' : 'Orientation → Position → Extract'}</strong></div><div className="info-line"><ScanLine size={14} /> Blender retains the untouched source GLB, unwraps the new quad mesh, and bakes the source appearance into the exported GLB.</div></> }
 
 function InstantRetopoControls({ targetVertices, setTargetVertices, repairHoles, setRepairHoles, suggestedVertices, source, onUpload }: { targetVertices: number; setTargetVertices: (v: number) => void; repairHoles: boolean; setRepairHoles: (value: boolean) => void; suggestedVertices: number | null; source: Artifact | null; onUpload: () => void }) {
@@ -184,10 +339,23 @@ function InstantRetopoControls({ targetVertices, setTargetVertices, repairHoles,
   </>
 }
 
-function AiRefineRetopoControls({ targetVertices, setTargetVertices, repairHoles, setRepairHoles, gpuFirst, setGpuFirst, suggestedVertices, source, refineImage, onAttachImage, onUpload }: { targetVertices: number; setTargetVertices: (v: number) => void; repairHoles: boolean; setRepairHoles: (value: boolean) => void; gpuFirst: boolean; setGpuFirst: (value: boolean) => void; suggestedVertices: number | null; source: Artifact | null; refineImage: Artifact | null; onAttachImage: () => void; onUpload: () => void }) {
+function AiRefineRetopoControls({ targetVertices, setTargetVertices, repairHoles, setRepairHoles, gpuFirst, setGpuFirst, suggestedVertices, source, refineImage, mode, setMode, leftView, backView, viewCount, onAttachImage, onUploadView, onRemoveView, onUpload }: { targetVertices: number; setTargetVertices: (v: number) => void; repairHoles: boolean; setRepairHoles: (value: boolean) => void; gpuFirst: boolean; setGpuFirst: (value: boolean) => void; suggestedVertices: number | null; source: Artifact | null; refineImage: Artifact | null; mode: GenerateMode; setMode: (mode: GenerateMode) => void; leftView: Artifact | null; backView: Artifact | null; viewCount: number; onAttachImage: () => void; onUploadView: (direction: MultiViewDirection) => void; onRemoveView: (direction: MultiViewDirection) => void; onUpload: () => void }) {
   return <>
     <SectionLabel>Source model</SectionLabel><UploadCard source={source} onUpload={onUpload} />
-    <SectionLabel>Reference image</SectionLabel><UploadCard source={refineImage} onUpload={onAttachImage} label="Attach reference image" hint="PNG, JPG or WebP · optional" /><div className="info-line"><Sparkles size={14} /> Required for imported models.</div>
+    <div className="mode-switch">
+      <button className={mode === 'single' ? 'selected' : ''} onClick={() => setMode('single')}><ImagePlus size={14} /> Single image</button>
+      <button className={mode === 'multiview' ? 'selected' : ''} onClick={() => setMode('multiview')}><Layers3 size={14} /> Multi-view</button>
+    </div>
+    {mode === 'single' ? <>
+      <SectionLabel>Reference image</SectionLabel><UploadCard source={refineImage} onUpload={onAttachImage} label="Attach reference image" hint="PNG, JPG or WebP · optional" /><div className="info-line"><Sparkles size={14} /> Required for imported models. Generated assets reuse their original image.</div>
+    </> : <>
+      <SectionLabel>Front view · required</SectionLabel><UploadCard source={refineImage} onUpload={onAttachImage} label="Upload front view" hint="PNG, JPG or WebP" />
+      <SectionLabel>Additional perspectives</SectionLabel>
+      <MultiViewImageSlot label="Left side view" image={leftView} onUpload={() => onUploadView('left')} onRemove={() => onRemoveView('left')} />
+      <MultiViewImageSlot label="Back view" image={backView} onUpload={() => onUploadView('back')} onRemove={() => onRemoveView('back')} />
+      <div className="multiview-count"><Layers3 size={14} /> {viewCount} of 3 views selected</div>
+      <div className="info-line"><Sparkles size={14} /> Add the front and at least one matching side or back view. These guide both geometry refinement and PBR texturing.</div>
+    </>}
     <SectionLabel>Refinement</SectionLabel>
     <div className="retopo-options"><div><span>Quality</span><strong>High</strong></div><div><span>Texture</span><strong>New PBR</strong></div></div>
     <div className="range-row"><label>Target vertex count <strong>{targetVertices.toLocaleString()}</strong></label><input type="range" min="500" max="1000000" step="500" value={Math.min(1_000_000, targetVertices)} onChange={(e) => setTargetVertices(Number(e.target.value))} /></div>

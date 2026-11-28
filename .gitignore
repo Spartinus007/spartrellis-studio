@@ -1,6 +1,7 @@
 node_modules/
 frontend/dist/
 studio-data/
+/models/
 __pycache__/
 *.py[cod]
 .venv/

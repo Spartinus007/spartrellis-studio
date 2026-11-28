@@ -1,6 +1,6 @@
-# AISmith 3D — Local AI 3D Studio
+# Spartrellis Studio — Local AI 3D
 
-AISmith 3D is a Windows-local studio for taking a reference image through 3D generation, AI-assisted refinement, texture painting, and browser-based rigging/animation. It keeps assets and inference on the local machine; large model files are deliberately downloaded from the app only when a user selects a workflow.
+Spartrellis Studio is a Windows-local workspace for taking a reference image through 3D generation, AI-assisted refinement, texture painting, and browser-based rigging/animation. It keeps assets and inference on the local machine; large model files are deliberately downloaded from the app only when a user selects a workflow.
 
 > Hackathon note: this repository contains the application and its source dependencies, but **does not include any model weights**. Use the in-app download controls after startup.
 
@@ -9,9 +9,12 @@ AISmith 3D is a Windows-local studio for taking a reference image through 3D gen
 | Workflow | Result | Prerequisites |
 | --- | --- | --- |
 | **Generate** | Image → geometry GLB through the native `trellis.cpp` CUDA worker | NVIDIA CUDA-capable GPU |
-| **Refine** | Image + mesh → reconstructed, simplified, PBR-textured GLB with TRELLIS.2 FP8 | NVIDIA CUDA-capable GPU |
+| **Multi-view Generate** | Fuse 2–3 named front, left, and back references into a textured GLB with TRELLIS.2 FP8 | NVIDIA CUDA-capable GPU; TRELLIS.2 FP8 models |
+| **Refine** | Use one or 2–3 named views to refine mesh geometry and generate PBR textures with TRELLIS.2 FP8 | NVIDIA CUDA-capable GPU |
+| **Models** | Browse rotating previews of refined GLBs with file-size and polygon counts; reopen or download them | Modern browser |
 | **Rig + Animate** | Fit a skeleton, bind weights, preview/select animation, export GLB | Modern browser; no GPU or Blender required |
 | **Texture Paint** | Paint a mesh in the browser, bake a base-color texture, export GLB | Blender 4.2+ |
+| **Appearance** | Toggle between light and night themes; the preference is saved locally | — |
 
 The app runs its API locally at `127.0.0.1:8000` and its Vite UI locally at `127.0.0.1:5173`. It does not expose a ComfyUI server: the TRELLIS.2 refiner is invoked in an isolated local worker.
 
@@ -25,13 +28,15 @@ The app runs its API locally at `127.0.0.1:8000` and its Vite UI locally at `127
 
 Disk space is required only when a model workflow is chosen in the UI: Generate downloads approximately 9.6 GB of geometry GGUFs; Refine downloads approximately 8.8 GB for its FP8 runtime and models. Keep additional working space for generated assets.
 
+Multi-view Generate and Refine use the TRELLIS.2 FP8 model package. Provide a front image and at least one additional, correctly labeled left-side or back image; the third view is optional. Refine uses the views for both mesh geometry conditioning and multi-view PBR texturing. Single-image Refine remains available and generated assets continue to reuse their original reference image.
+
 ## Install and run
 
 Clone the repository, then run the one-command launcher from PowerShell:
 
 ```powershell
-git clone https://github.com/intisarGIT/AISmith-3D.git
-cd AISmith-3D
+git clone https://github.com/Spartinus007/spartrellis-studio.git
+cd spartrellis-studio
 .\start.ps1 -Install
 ```
 
@@ -49,7 +54,7 @@ The initial setup must be run in a PowerShell session permitted to create the vi
 .\start.ps1
 ```
 
-If a previous AISmith API is still listening on port 8000, replace it with:
+If an earlier studio API is still listening on port 8000, replace it with:
 
 ```powershell
 .\start.ps1 -RestartApi
@@ -58,6 +63,47 @@ If a previous AISmith API is still listening on port 8000, replace it with:
 ### Model downloads
 
 After the UI opens, use its **Download models** action in the Generate or Refine workflow. The project intentionally does not download model weights during installation. Downloads are stored below `studio-data/`, which is ignored by Git.
+
+Successful Refine jobs are automatically copied to the repository's `models/` folder and appear in the **Models** gallery. The gallery reads the associated mesh statistics from the local artifact library; generated model files are ignored by Git.
+
+### Claude Desktop and Codex Desktop (MCP)
+
+The local MCP server lets either assistant check Studio readiness, upload local reference images or models, start Generate or Refine jobs, check a job, and inspect refined models. It connects only to the running Studio API at `127.0.0.1:8000`; start Studio first with `.\start.ps1`. The MCP server does not start the API or download model weights.
+
+On an existing installation, install the MCP dependencies once:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install "mcp>=1.12,<2" "httpx>=0.27,<1"
+```
+
+In the following examples, replace `D:\\Trellis 2` with the absolute path to your checkout if different. Keep any existing servers and settings when editing client configuration.
+
+**Claude Desktop:** open Settings → Developer → Edit Config and add this entry under `mcpServers` in `%APPDATA%\Claude\claude_desktop_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "spartrellis": {
+      "command": "D:\\Trellis 2\\.venv\\Scripts\\python.exe",
+      "args": ["D:\\Trellis 2\\backend\\mcp_server.py"]
+    }
+  }
+}
+```
+
+Quit and restart Claude Desktop to load the server.
+
+**Codex Desktop:** add this table to `%USERPROFILE%\.codex\config.toml` (or use the desktop app's MCP server settings with the same command and argument):
+
+```toml
+[mcp_servers.spartrellis]
+command = 'D:\Trellis 2\.venv\Scripts\python.exe'
+args = ['D:\Trellis 2\backend\mcp_server.py']
+```
+
+Restart or refresh the client and confirm `spartrellis` appears in its MCP servers. The server uses local stdio; no remote MCP endpoint is exposed. It runs with your Windows account's permissions and can upload any supported local file whose absolute path is supplied, so approve tool calls only for files you intend to share with the assistant. Uploaded files are copied into Studio's local artifact storage (up to 100 MiB).
+
+Example: ask the assistant to upload a front image and an optional left or back image, generate a model, and check the returned job ID. Jobs run asynchronously; a completed job provides an output artifact ID and local download URL. Refine accepts a model ID and optional reference IDs; imported models need a front image, and multi-view Refine requires a front image plus a left or back view. Successful Refine outputs also appear in the Models gallery. The assistant can inspect a job by its ID; there is no job-listing or cancellation MCP tool.
 
 ### Optional configuration
 
@@ -98,7 +144,3 @@ AISmith 3D’s original application code is available under the [MIT License](LI
 In particular, thank you to the maintainers and contributors of [TRELLIS.2](https://github.com/microsoft/TRELLIS.2), [trellis.cpp](https://github.com/ilintar/trellis.cpp), [trellis2cpp](https://github.com/rms80/trellis2cpp), [ComfyUI](https://github.com/comfyanonymous/ComfyUI), [ComfyUI-Trellis2](https://github.com/visualbruno/ComfyUI-Trellis2), [AutoRemesher](https://github.com/huxingyi/autoremesher), and [Mesh2Motion](https://github.com/Mesh2Motion/mesh2motion-app).
 
 Model weights are downloaded separately and may have terms different from this repository. Review the applicable Hugging Face model cards and upstream project licenses before redistributing models or outputs.
-
-## Built with Codex
-
-Codex/GPT-5.6 assisted with application architecture, native worker boundaries, GPU/VRAM policy, artifact API, UI, texture painter, retargeting layer, tests, and documentation. Retain the primary Codex task/session evidence with the hackathon submission materials if the event requires it.

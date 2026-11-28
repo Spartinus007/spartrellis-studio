@@ -10,6 +10,8 @@ dependencies = [
   "pillow>=10.0",
   "numpy>=1.26",
   "trimesh>=4.4",
+  "mcp>=1.12,<2",
+  "httpx>=0.27,<1",
 ]
 
 [build-system]

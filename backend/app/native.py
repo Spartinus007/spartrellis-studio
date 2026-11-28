@@ -656,15 +656,29 @@ def run_instant_meshes(input_glb: Path, output_glb: Path, target_vertices: int, 
     }
 
 
-def run_trellis_ai_refine(input_glb: Path, source_image: Path, output_glb: Path, target_vertices: int, repair_holes: bool = False, gpu_first: bool = False, progress: Progress | None = None) -> dict[str, Any]:
+def run_trellis_ai_refine(input_glb: Path, source_image: Path, output_glb: Path, target_vertices: int, repair_holes: bool = False, gpu_first: bool = False, progress: Progress | None = None, view_images: dict[str, Path] | None = None) -> dict[str, Any]:
     """Image-guided FP8 refinement, CuMesh reconstruction, and PBR texturing."""
     if not trellis_refiner_ready():
         raise RuntimeError("TRELLIS.2 FP8 is not downloaded. Download the generation model first.")
+    extra_views = view_images or {}
+    if set(extra_views) - {"left", "back", "right"} or len(extra_views) > 2:
+        raise ValueError("Refine accepts up to two additional named views: left, back, or right.")
+    views = {"front": source_image, **extra_views}
+    for direction, image in views.items():
+        if not image.is_file():
+            raise FileNotFoundError(f"The {direction} refinement image could not be found: {image}")
+    view_metadata = {
+        "view_count": len(views),
+        "view_directions": list(views),
+        "texture_transfer": "trellis2-multiview-pbr" if len(views) > 1 else "trellis2-image-conditioned-pbr",
+    }
+
     worker = ROOT / "backend" / "workers" / "trellis2_fp8_worker.py"
     def run_worker(use_gpu_first: bool, safe_reconstruction: bool = False) -> None:
         spec = json.dumps({
             "operation": "refine", "runtime": str(trellis_refiner_dir()),
             "input_glb": str(input_glb), "source_image": str(source_image),
+            "view_images": {direction: str(image) for direction, image in views.items()},
             "output_glb": str(output_glb), "resolution": 1024,
             "target_faces": target_vertices, "repair_holes": repair_holes, "gpu_first": use_gpu_first,
             "safe_reconstruction": safe_reconstruction,
@@ -693,7 +707,7 @@ def run_trellis_ai_refine(input_glb: Path, source_image: Path, output_glb: Path,
                 "gpu_first_requested": gpu_first,
                 "gpu_first_used": False,
                 "reconstruction": "compatible",
-                "texture_transfer": "trellis2-image-conditioned-pbr",
+                **view_metadata,
             }
         # A full-resident FP8 pipeline can overflow or crash native CUDA
         # extensions on 8-GB cards. Retry the same job with staged offloading
@@ -719,7 +733,7 @@ def run_trellis_ai_refine(input_glb: Path, source_image: Path, output_glb: Path,
         "gpu_first_requested": gpu_first,
         "gpu_first_used": used_gpu_first,
         "reconstruction": "compatible" if used_safe_reconstruction else "quad",
-        "texture_transfer": "trellis2-image-conditioned-pbr",
+        **view_metadata,
     }
 
 
@@ -736,6 +750,38 @@ def run_trellis_fp8(input_image: Path, output_glb: Path, resolution: int, progre
     })
     run_process([sys.executable, str(worker), spec], progress=progress, timeout=7200)
     return {"backend": "trellis2-fp8", "model": "visualbruno/TRELLIS.2-4B-FP8", "resolution": actual_resolution, "textured": True}
+
+
+def run_trellis_multiview(views: dict[str, Path], output_glb: Path, resolution: int, seed: int = 0, progress: Progress | None = None) -> dict[str, Any]:
+    """Generate a textured GLB by fusing two or three named TRELLIS.2 views."""
+    allowed_views = {"front", "left", "back", "right"}
+    if "front" not in views or not 2 <= len(views) <= 3 or set(views) - allowed_views:
+        raise ValueError("Multi-view generation requires a front view and one or two additional named views.")
+    if not trellis_refiner_ready():
+        raise RuntimeError("TRELLIS.2 FP8 is not downloaded. Download it from Generate before using multi-view.")
+    for direction, image in views.items():
+        if not image.is_file():
+            raise FileNotFoundError(f"The {direction} view image could not be found: {image}")
+    worker = ROOT / "backend" / "workers" / "trellis2_fp8_worker.py"
+    actual_resolution = 512 if resolution <= 512 else 1024
+    spec = json.dumps({
+        "operation": "generate-multiview",
+        "runtime": str(trellis_refiner_dir()),
+        "view_images": {direction: str(image.resolve()) for direction, image in views.items()},
+        "output_glb": str(output_glb.resolve()),
+        "resolution": actual_resolution,
+        "seed": seed,
+    })
+    run_process([sys.executable, str(worker), spec], progress=progress, timeout=7200)
+    return {
+        "backend": "trellis2-fp8-multiview",
+        "model": "visualbruno/TRELLIS.2-4B-FP8",
+        "resolution": actual_resolution,
+        "seed": seed,
+        "view_count": len(views),
+        "view_directions": list(views),
+        "textured": True,
+    }
 
 
 def run_paint(input_glb: Path, output_glb: Path, settings: dict[str, Any], progress: Progress | None = None) -> dict[str, Any]:
